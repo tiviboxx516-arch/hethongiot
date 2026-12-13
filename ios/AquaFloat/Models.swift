@@ -152,7 +152,7 @@ enum Series: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .temp: return "thermometer.medium"
+        case .temp: return "thermometer"
         case .ph: return "drop.triangle.fill"
         case .tds: return "atom"
         case .rain: return "cloud.rain.fill"
@@ -228,7 +228,7 @@ struct SensorReading: Identifiable {
     }
     var icon: String {
         switch index {
-        case 0: return "thermometer.medium"
+        case 0: return "thermometer"
         case 2: return "drop.triangle.fill"
         default: return "atom"
         }

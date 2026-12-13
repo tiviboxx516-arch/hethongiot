@@ -1,31 +1,38 @@
 name: Build AquaFloat IPA
 
-# Chạy trên GitHub (miễn phí) để tạo file .ipa từ Windows.
-# Kết quả: tab Actions -> chọn lần chạy -> Artifacts -> AquaFloat-ipa.
+# GitHub đã khai tử runner macos-14 (11/2026) -> dùng macos-15.
+# Không cần Mac: runner macOS của GitHub có sẵn Xcode, chỉ build ra .ipa CHƯA KÝ.
+# Sau đó ký bằng Sideloadly / AltStore với Apple ID của bạn.
 
 on:
   push:
     branches: [main, master]
     paths:
       - "ios/**"
+      - "**/ios/**"
+      - "**/project.yml"
       - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tìm thư mục ios
+        id: find
+        run: echo "dir=$(dirname "$(find . -name project.yml -not -path './.git/*' | head -1)")" >> "$GITHUB_OUTPUT"
 
       - name: Cài XcodeGen
         run: brew install xcodegen
 
       - name: Tạo project
-        working-directory: ios
+        working-directory: ${{ steps.find.outputs.dir }}
         run: xcodegen generate
 
-      - name: Build + archive (không ký)
-        working-directory: ios
+      - name: Build (không ký)
+        working-directory: ${{ steps.find.outputs.dir }}
         run: |
           xcodebuild \
             -project AquaFloat.xcodeproj \
@@ -34,17 +41,25 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath build/AquaFloat.xcarchive \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive
 
       - name: Đóng gói .ipa
-        working-directory: ios
+        working-directory: ${{ steps.find.outputs.dir }}
         run: |
+          set -euo pipefail
+          APP=build/AquaFloat.xcarchive/Products/Applications/AquaFloat.app
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+          rm -rf build/Payload build/AquaFloat-unsigned.ipa
           mkdir -p build/Payload
-          cp -R build/AquaFloat.xcarchive/Products/Applications/AquaFloat.app build/Payload/
-          cd build && zip -qry AquaFloat-unsigned.ipa Payload
+          cp -R "$APP" build/Payload/
+          (cd build && ditto -c -k --sequesterRsrc --keepParent Payload AquaFloat-unsigned.ipa)
+          ls -lh build/AquaFloat-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: AquaFloat-ipa
-          path: ios/build/AquaFloat-unsigned.ipa
+          path: ${{ steps.find.outputs.dir }}/build/AquaFloat-unsigned.ipa
+          if-no-files-found: error

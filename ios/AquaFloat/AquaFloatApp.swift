@@ -22,10 +22,10 @@ struct RootView: View {
     var body: some View {
         TabView {
             OverviewView()
-                .tabItem { Label("Tổng quan", systemImage: "gauge.with.dots.needle.bottom.50percent") }
+                .tabItem { Label("Tổng quan", systemImage: "gauge") }
 
             TrendsView()
-                .tabItem { Label("Xu hướng", systemImage: "chart.xyaxis.line") }
+                .tabItem { Label("Xu hướng", systemImage: "chart.bar.fill") }
 
             AlertsView()
                 .tabItem { Label("Cảnh báo", systemImage: "bell.badge.fill") }

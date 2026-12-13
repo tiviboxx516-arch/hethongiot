@@ -140,7 +140,7 @@ Có thể hiệu chuẩn từ web B: nút **pH 7.0 / pH 4.0** (lệnh đi LoRa x
 
 ## 8. App iPhone
 
-- SwiftUI thuần, iOS 16+, giao diện tối, hiệu ứng nước, thẻ kính, biểu đồ tự vẽ (không cần thư viện ngoài).
+- SwiftUI thuần, **iOS 15+**, giao diện tối, hiệu ứng nước, thẻ kính, biểu đồ tự vẽ (không cần thư viện ngoài).
 - 5 tab: Tổng quan, Xu hướng, Cảnh báo, Thiết bị (BLE), Cài đặt.
 - Nguồn dữ liệu: **LAN** (`phao.local` / IP trạm B) hoặc **Google Sheet** (URL Apps Script).
 - Lịch sử LAN chỉ lưu RAM trong phiên app; lịch sử dài hạn nằm trong Sheet.
@@ -149,8 +149,8 @@ Có thể hiệu chuẩn từ web B: nút **pH 7.0 / pH 4.0** (lệnh đi LoRa x
 
 Máy này không có Xcode nên **không ký được IPA trực tiếp**. Cách chuẩn:
 
-1. Đưa thư mục này lên GitHub ở **gốc repo** (giữ `.github/workflows/build-ipa.yml`).
-2. Actions → **Build AquaFloat IPA** → Run workflow.
+1. Đưa thư mục này lên GitHub (giữ `.github/workflows/build-ipa.yml`). Workflow tự tìm `ios/project.yml` nên đặt ở gốc repo hay thư mục con đều được.
+2. Actions → **Build AquaFloat IPA** → Run workflow. Runner là **`macos-15`** (GitHub đã khai tử `macos-14` từ 11/2026 — đây chính là lỗi `The configuration 'macos-14-arm64-us-default' is not supported`).
 3. Tải artifact `AquaFloat-ipa` → giải nén `AquaFloat-unsigned.ipa`.
 4. Ký và cài bằng **Sideloadly** hoặc **AltStore** với Apple ID.
 

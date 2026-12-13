@@ -186,11 +186,11 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(text: "Dự báo sớm", icon: "sparkles")
                 if let focus = snap.focusText {
-                    infoRow(icon: "chart.line.uptrend.xyaxis", color: Theme.sky,
+                    infoRow(icon: "arrow.up.right", color: Theme.sky,
                             title: "Biến động nổi bật", value: focus)
                 }
                 if let eta = snap.etaText {
-                    infoRow(icon: "clock.badge.exclamationmark", color: Theme.amber,
+                    infoRow(icon: "clock.fill", color: Theme.amber,
                             title: "Nguy cơ chạm ngưỡng", value: eta)
                 }
                 if snap.focusText == nil && snap.etaText == nil {
@@ -283,7 +283,7 @@ struct OverviewView: View {
             Spacer(minLength: 40)
             ZStack {
                 Circle().fill(Theme.aqua.opacity(0.10)).frame(width: 130, height: 130)
-                Image(systemName: "water.waves")
+                Image(systemName: "drop.fill")
                     .font(.system(size: 52, weight: .light))
                     .foregroundStyle(Theme.aqua)
             }

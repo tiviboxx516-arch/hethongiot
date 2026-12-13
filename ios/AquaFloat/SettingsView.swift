@@ -52,7 +52,7 @@ struct SettingsView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    Image(systemName: mode == .cloud ? "cloud.fill" : "wifi.router.fill")
+                                    Image(systemName: mode == .cloud ? "cloud.fill" : "wifi")
                                         .font(.system(size: 14, weight: .semibold))
                                     Spacer()
                                     if store.source == mode {
@@ -203,7 +203,7 @@ struct SettingsView: View {
     private var aboutCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(text: "Về ứng dụng", icon: "water.waves")
+                SectionTitle(text: "Về ứng dụng", icon: "drop.fill")
                 Text("Aqua Float · phiên bản 1.1")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.text)

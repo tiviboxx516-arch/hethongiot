@@ -99,12 +99,12 @@ struct TrendsView: View {
                         }
                     }
                     Spacer()
-                    StatusPill(text: "\(points.count) điểm", color: series.tint, icon: "dot.radiowaves.left.and.right")
+                    StatusPill(text: "\(points.count) điểm", color: series.tint, icon: "antenna.radiowaves.left.and.right")
                 }
 
                 if points.count < 2 {
                     VStack(spacing: 10) {
-                        Image(systemName: "chart.xyaxis.line")
+                        Image(systemName: "chart.bar.fill")
                             .font(.system(size: 32, weight: .light))
                             .foregroundStyle(Theme.muted)
                         Text("Chưa đủ dữ liệu để vẽ")

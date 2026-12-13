@@ -69,7 +69,7 @@ struct AlertsView: View {
 
     private var alertList: some View {
         VStack(spacing: 10) {
-            SectionTitle(text: "Chi tiết cảnh báo", icon: "list.bullet.rectangle")
+            SectionTitle(text: "Chi tiết cảnh báo", icon: "list.bullet")
             ForEach(store.alerts) { alert in
                 GlassCard(padding: 14) {
                     HStack(alignment: .top, spacing: 12) {

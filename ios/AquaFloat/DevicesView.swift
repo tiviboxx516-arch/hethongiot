@@ -62,7 +62,7 @@ struct DevicesView: View {
             GlassCard {
                 VStack(spacing: 14) {
                     if ble.bluetoothOff {
-                        Image(systemName: "bluetooth.slash")
+                        Image(systemName: "bolt.slash.fill")
                             .font(.system(size: 34, weight: .light))
                             .foregroundStyle(Theme.amber)
                         Text("Bluetooth đang tắt")
@@ -74,7 +74,7 @@ struct DevicesView: View {
                             .foregroundStyle(Theme.muted)
                     } else {
                         HStack {
-                            Image(systemName: "dot.radiowaves.left.and.right")
+                            Image(systemName: "antenna.radiowaves.left.and.right")
                                 .foregroundStyle(Theme.aqua)
                             Text(ble.isScanning ? "Đang tìm thiết bị…" : "Đã dừng quét")
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -108,7 +108,7 @@ struct DevicesView: View {
                 } label: {
                     GlassCard(padding: 14) {
                         HStack(spacing: 12) {
-                            Image(systemName: finding.name.contains("B") ? "wifi.router.fill" : "water.waves")
+                            Image(systemName: finding.name.contains("B") ? "wifi" : "drop.fill")
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(Theme.aqua)
                                 .frame(width: 40, height: 40)
