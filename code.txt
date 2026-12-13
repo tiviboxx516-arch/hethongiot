@@ -1,0 +1,414 @@
+/*
+  AQUA LMK - ESP32-S3 water monitoring dashboard
+  Wi-Fi Access Point (no password): AQUA_LMK
+  Dashboard: http://192.168.4.1
+
+  Libraries required (Arduino Library Manager):
+    - TinyGPSPlus by Mikal Hart
+    - OneWire
+    - DallasTemperature
+
+  Pin map:
+    GPS TX -> ESP32-S3 GPIO14 (UART1 RX)   <- pin map from the working GPS sketch
+    GPS RX -> ESP32-S3 GPIO13 (UART1 TX)
+    Rain sensor AO -> GPIO6
+    Relay IN -> GPIO4
+    pH PO -> divider -> GPIO5
+    TDS T1 / DS18B20 DATA -> GPIO7  (NEEDS 4.7k pull-up to 3.3V, see notes)
+    TDS AO -> GPIO8 (0..2.3V per module specification)
+
+  Removed: turbidity sensor (GPIO9 is now free).
+
+  DS18B20 stability notes (hardware):
+    - Put a 4.7k resistor between DATA (GPIO7) and 3.3V. Many TDS boards do NOT have it.
+    - Power the DS18B20 from 3.3V, keep the wire short, add 100nF between VCC and GND near the sensor.
+    - Check the wiring/connector of T1: intermittent contact is the #1 cause of "works sometimes".
+*/
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <TinyGPSPlus.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <math.h>
+
+// -------------------- Wi-Fi AP --------------------
+const char* AP_SSID = "AQUA_LMK";
+// Open Wi-Fi (no password), as requested.
+
+// -------------------- Pin configuration --------------------
+static const int GPS_RX_PIN = 14;  // ESP receives GPS TX
+static const int GPS_TX_PIN = 13;  // ESP sends to GPS RX
+static const int GPS_BAUD   = 9600;
+static const int RAIN_PIN   = 6;
+static const int RELAY_PIN  = 4;
+static const int PH_PIN     = 5;
+static const int TEMP_PIN   = 12;  // T1 / DS18B20 DATA
+static const int TDS_PIN    = 8;
+
+// -------------------- Sensor / board settings --------------------
+static const bool RELAY_ACTIVE_LOW = false;  // Change to false if your relay is active HIGH.
+static const bool PH_HAS_DIVIDER  = true;
+static const bool TDS_HAS_DIVIDER = false;
+static const bool RAIN_HAS_DIVIDER = false;
+
+// Divider: top resistor 10k, bottom resistor 5.6k.
+static const float DIVIDER_FACTOR = (10000.0f + 5600.0f) / 5600.0f;
+
+// pH calibration placeholders - calibrate using pH 7.00 and pH 4.00 buffer solutions.
+static const float PH_VOLTAGE_AT_PH7 = 2.50f;
+static const float PH_VOLTAGE_AT_PH4 = 3.00f;
+
+static const float TDS_TEMPERATURE_COEFFICIENT = 0.02f;
+
+// -------------------- DS18B20 robustness settings --------------------
+static const uint8_t  TEMP_RESOLUTION_BITS = 12;     // 12-bit -> 750 ms conversion
+static const uint32_t TEMP_CONVERSION_MS   = 800;    // wait this long after request before reading
+static const uint32_t TEMP_CYCLE_MS        = 1000;   // one measurement per second
+static const uint32_t TEMP_SEARCH_RETRY_MS = 3000;   // retry finding the sensor every 3 s when lost
+static const uint32_t TEMP_HOLD_MS         = 10000;  // keep last good value for up to 10 s on failures
+static const int      TEMP_FAILS_BEFORE_RESEARCH = 3;
+static const float    TEMP_MAX_JUMP_C      = 5.0f;   // reject single-sample spikes bigger than this
+
+// -------------------- Objects --------------------
+WebServer server(80);
+HardwareSerial GPSSerial(1);
+TinyGPSPlus gps;
+OneWire oneWire(TEMP_PIN);
+DallasTemperature tempSensor(&oneWire);
+
+// -------------------- Live values --------------------
+float waterTempC = NAN;
+bool tempValid = false;
+float phVoltage = NAN;
+float phValue = NAN;
+float tdsVoltage = NAN;
+float tdsPpm = NAN;
+float rainVoltage = NAN;
+int rainRaw = 0;
+int phRaw = 0;
+int tdsRaw = 0;
+bool relayOn = false;
+bool gpsValid = false;
+unsigned long lastSensorReadMs = 0;
+
+// DS18B20 state machine
+DeviceAddress tempAddr;
+bool tempAddrFound = false;
+bool tempRequested = false;
+unsigned long tempRequestMs = 0;
+unsigned long lastTempCycleMs = 0;
+unsigned long lastTempSearchMs = 0;
+unsigned long lastGoodTempMs = 0;
+int tempFailCount = 0;
+int tempSpikeCount = 0;
+
+// -------------------- HTML dashboard --------------------
+const char INDEX_HTML[] PROGMEM = R"HTML(
+<!doctype html><html lang="vi"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#071521"><title>AQUA LMK</title>
+<style>
+:root{color-scheme:dark;--bg:#071521;--panel:#102536;--line:#254357;--text:#e8f4fa;--muted:#9bb4c4;--cyan:#55d6e8;--green:#53d69a;--orange:#ffbd69;--red:#ff7777}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 10% 0%,#15384b 0,#071521 42%);font-family:Arial,Helvetica,sans-serif;color:var(--text)}
+.wrap{max-width:1050px;margin:auto;padding:22px 16px 36px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:12px}.logo{width:46px;height:46px;border-radius:15px;background:linear-gradient(135deg,#4bd7e7,#2789a8);display:grid;place-items:center;font-size:25px;color:#03202b}
+h1{font-size:23px;margin:0;letter-spacing:.5px}.sub{color:var(--muted);font-size:13px;margin-top:4px}.status{border:1px solid var(--line);background:#0c2030;padding:9px 13px;border-radius:99px;color:var(--green);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.card{background:linear-gradient(155deg,#122b3d,#0c1e2d);border:1px solid var(--line);border-radius:18px;padding:17px;min-height:132px;box-shadow:0 12px 30px #0002}
+.label{color:var(--muted);font-size:13px}.value{font-size:29px;font-weight:700;margin:12px 0 5px;letter-spacing:-.5px}.unit{font-size:14px;color:var(--muted);font-weight:500}.small{font-size:12px;color:var(--muted);line-height:1.5}.wide{grid-column:span 2}.gpsval{font-size:15px;line-height:1.8;margin-top:10px;overflow-wrap:anywhere}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}button{border:0;border-radius:11px;padding:11px 16px;font-weight:700;cursor:pointer;color:#06212b;background:var(--cyan)}button.off{background:#273e4e;color:#eaf5fb}button.on{background:var(--green)}a{color:var(--cyan)}.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
+@media(max-width:720px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:span 2}.value{font-size:25px}}
+@media(max-width:420px){.grid{grid-template-columns:1fr}.wide{grid-column:span 1}.card{min-height:115px}}
+</style></head><body><main class="wrap">
+<header class="top"><div class="brand"><div class="logo">≈</div><div><h1>AQUA LMK</h1><div class="sub">Hệ thống giám sát chất lượng nước · ESP32-S3</div></div></div><div class="status" id="connection">● Đang kết nối</div></header>
+<section class="grid">
+ <article class="card"><div class="label">🌡 Nhiệt độ nước</div><div class="value" id="temp">--<span class="unit"> °C</span></div><div class="small" id="tempmeta">DS18B20 · T1 / GPIO7</div></article>
+ <article class="card"><div class="label">🧪 Độ pH</div><div class="value" id="ph">--</div><div class="small" id="phv">Điện áp: -- V · GPIO5</div></article>
+ <article class="card"><div class="label">💧 TDS hòa tan</div><div class="value" id="tds">--<span class="unit"> ppm</span></div><div class="small" id="tdsv">Điện áp: -- V · GPIO8</div></article>
+ <article class="card"><div class="label">🌧 Cảm biến mưa</div><div class="value" id="rain">--</div><div class="small" id="rainv">ADC: -- · GPIO6 (giá trị thô)</div></article>
+ <article class="card"><div class="label">🔌 Relay</div><div class="value" id="relayText">TẮT</div><div class="small">Điều khiển thủ công qua Wi-Fi</div><div class="actions"><button class="on" onclick="setRelay('on')">BẬT</button><button class="off" onclick="setRelay('off')">TẮT</button></div></article>
+ <article class="card"><div class="label">📶 Thiết bị</div><div class="value" style="font-size:19px">ESP32-S3</div><div class="small">Wi-Fi: AQUA_LMK<br>Địa chỉ: 192.168.4.1</div></article>
+ <article class="card wide"><div class="label">📍 GPS</div><div class="gpsval" id="gps">Đang chờ tín hiệu GPS...</div><div class="small" id="gpsmeta">Kết nối ngoài trời để nhận tọa độ tốt hơn.</div><div class="actions"><a id="maplink" href="#" target="_blank" rel="noopener" style="display:none">Mở vị trí trên bản đồ ↗</a></div></article>
+</section><div class="foot">Dữ liệu cập nhật tự động mỗi giây · Kết nối Wi-Fi AQUA_LMK</div></main>
+<script>
+const el=id=>document.getElementById(id);const fmt=(v,d=2)=>v===null||v===undefined||!Number.isFinite(Number(v))?'--':Number(v).toFixed(d);
+async function refresh(){try{const r=await fetch('/api',{cache:'no-store'});if(!r.ok)throw Error('HTTP');const x=await r.json();el('connection').textContent='● Đang kết nối';
+el('temp').innerHTML=(x.tempValid?fmt(x.temp,2):'--')+'<span class="unit"> °C</span>';
+if(!x.tempFound){el('tempmeta').textContent='Không thấy DS18B20 · kiểm tra dây T1 / điện trở 4.7k'}
+else if(!x.tempValid){el('tempmeta').textContent='Đang đọc lại cảm biến...'}
+else if(x.tempAge>2500){el('tempmeta').textContent='Giữ giá trị cũ ('+Math.round(x.tempAge/1000)+' s) · đọc lại...'}
+else{el('tempmeta').textContent='DS18B20 · T1 / GPIO7'}
+el('ph').textContent=x.ph===null?'--':fmt(x.ph,2);el('phv').textContent='Điện áp đầu dò: '+fmt(x.phV,3)+' V · ADC '+x.phRaw;el('tds').innerHTML=(x.tds===null?'--':Math.round(x.tds))+'<span class="unit"> ppm</span>';el('tdsv').textContent='Điện áp: '+fmt(x.tdsV,3)+' V · ADC '+x.tdsRaw;el('rain').textContent=x.rainRaw;el('rainv').textContent='Điện áp: '+fmt(x.rainV,3)+' V · ADC thô';el('relayText').textContent=x.relay?'ĐANG BẬT':'ĐANG TẮT';el('relayText').style.color=x.relay?'var(--green)':'var(--muted)';
+if(x.gpsValid){el('gps').textContent='Vĩ độ: '+fmt(x.lat,6)+' | Kinh độ: '+fmt(x.lng,6);el('gpsmeta').textContent='Vệ tinh: '+(x.sats??'--')+' · HDOP: '+fmt(x.hdop,1)+' · Tốc độ: '+fmt(x.speed,1)+' km/h';el('maplink').href='https://maps.google.com/?q='+x.lat+','+x.lng;el('maplink').style.display='inline'}else{el('gps').textContent='Chưa có tọa độ hợp lệ';el('gpsmeta').textContent='Ký tự GPS nhận được: '+x.gpsChars+' · Kiểm tra anten và đặt GPS ở nơi thoáng trời.';el('maplink').style.display='none'}
+}catch(e){el('connection').textContent='● Mất kết nối';}}
+async function setRelay(s){try{await fetch('/relay?state='+s,{cache:'no-store'});refresh()}catch(e){}}
+refresh();setInterval(refresh,1000);
+</script></body></html>
+)HTML";
+
+// -------------------- Helpers --------------------
+float readAdcVoltage(int pin) {
+  uint32_t totalMv = 0;
+  const int samples = 12;
+  for (int i = 0; i < samples; i++) {
+    totalMv += analogReadMilliVolts(pin);
+    delayMicroseconds(250);
+  }
+  return (totalMv / (float)samples) / 1000.0f;
+}
+
+float applyDivider(float measuredAtPin, bool hasDivider) {
+  return hasDivider ? measuredAtPin * DIVIDER_FACTOR : measuredAtPin;
+}
+
+String jsonFloat(float value, int decimals = 2) {
+  if (!isfinite(value)) return "null";
+  return String(value, decimals);
+}
+
+float calculatePH(float voltage) {
+  if (!isfinite(voltage)) return NAN;
+  const float span = PH_VOLTAGE_AT_PH4 - PH_VOLTAGE_AT_PH7;
+  if (fabs(span) < 0.001f) return NAN;
+  float value = 7.0f + (voltage - PH_VOLTAGE_AT_PH7) * (4.0f - 7.0f) / span;
+  if (value < 0.0f || value > 14.0f) return NAN;
+  return value;
+}
+
+float calculateTDS(float voltage, float temperatureC) {
+  if (!isfinite(voltage)) return NAN;
+  float t = isfinite(temperatureC) ? temperatureC : 25.0f;
+  float compensation = 1.0f + TDS_TEMPERATURE_COEFFICIENT * (t - 25.0f);
+  if (compensation <= 0.0f) compensation = 1.0f;
+  float v = voltage / compensation;
+  float ppm = (133.42f * v * v * v - 255.86f * v * v + 857.39f * v) * 0.5f;
+  if (ppm < 0.0f) ppm = 0.0f;
+  return ppm;
+}
+
+void setRelay(bool on) {
+  relayOn = on;
+  bool pinLevel = RELAY_ACTIVE_LOW ? !on : on;
+  digitalWrite(RELAY_PIN, pinLevel ? HIGH : LOW);
+}
+
+void readSensors() {
+  phRaw = analogRead(PH_PIN);
+  tdsRaw = analogRead(TDS_PIN);
+  rainRaw = analogRead(RAIN_PIN);
+
+  float phAtPin = readAdcVoltage(PH_PIN);
+  float tdsAtPin = readAdcVoltage(TDS_PIN);
+  float rainAtPin = readAdcVoltage(RAIN_PIN);
+
+  phVoltage = applyDivider(phAtPin, PH_HAS_DIVIDER);
+  tdsVoltage = applyDivider(tdsAtPin, TDS_HAS_DIVIDER);
+  rainVoltage = applyDivider(rainAtPin, RAIN_HAS_DIVIDER);
+
+  phValue = calculatePH(phVoltage);
+  tdsPpm = calculateTDS(tdsVoltage, tempValid ? waterTempC : 25.0f);
+}
+
+// -------------------- DS18B20 (robust) --------------------
+// Searches for the sensor on the bus and stores its address.
+bool findTempSensor() {
+  oneWire.reset_search();
+  DeviceAddress addr;
+  while (oneWire.search(addr)) {
+    // Must pass CRC and be a DS18B20 (family code 0x28)
+    if (OneWire::crc8(addr, 7) == addr[7] && addr[0] == 0x28) {
+      memcpy(tempAddr, addr, sizeof(DeviceAddress));
+      tempSensor.setResolution(tempAddr, TEMP_RESOLUTION_BITS);
+      tempSensor.setWaitForConversion(false);
+      return true;
+    }
+  }
+  return false;
+}
+
+void tempMarkFailure(unsigned long now) {
+  tempFailCount++;
+  // Lost for too long -> declare invalid (otherwise keep last good value)
+  if (tempValid && (now - lastGoodTempMs > TEMP_HOLD_MS)) {
+    tempValid = false;
+    waterTempC = NAN;
+  }
+  // Several failures in a row -> sensor may have been reconnected/glitched; search again
+  if (tempFailCount >= TEMP_FAILS_BEFORE_RESEARCH) {
+    tempAddrFound = false;
+    lastTempSearchMs = 0;
+  }
+}
+
+// Non-blocking state machine: request -> wait >= 800 ms -> read with CRC check.
+void updateTemperature() {
+  unsigned long now = millis();
+
+  if (!tempAddrFound) {
+    if (now - lastTempSearchMs >= TEMP_SEARCH_RETRY_MS || lastTempSearchMs == 0) {
+      lastTempSearchMs = now ? now : 1;
+      tempAddrFound = findTempSensor();
+      tempRequested = false;
+      if (tempAddrFound) {
+        tempFailCount = 0;
+        Serial.println("[TEMP] DS18B20 found");
+      }
+    }
+    if (!tempAddrFound) {
+      if (tempValid && (now - lastGoodTempMs > TEMP_HOLD_MS)) {
+        tempValid = false;
+        waterTempC = NAN;
+      }
+      return;
+    }
+  }
+
+  if (!tempRequested) {
+    if (now - lastTempCycleMs >= TEMP_CYCLE_MS) {
+      tempSensor.requestTemperatures();
+      tempRequested = true;
+      tempRequestMs = now;
+    }
+    return;
+  }
+
+  if (now - tempRequestMs < TEMP_CONVERSION_MS) return;
+
+  // Conversion done -> read (library verifies scratchpad CRC; failure returns DEVICE_DISCONNECTED_C)
+  float t = tempSensor.getTempC(tempAddr);
+  tempRequested = false;
+  lastTempCycleMs = now;
+
+  bool ok = (t != DEVICE_DISCONNECTED_C) && (t > -55.0f) && (t < 125.0f);
+  // 85.0 C is the power-on reset value of DS18B20 (means "no real conversion happened")
+  if (ok && fabs(t - 85.0f) < 0.01f) ok = false;
+
+  if (ok && tempValid && fabs(t - waterTempC) > TEMP_MAX_JUMP_C) {
+    // Suspicious single-sample spike: ignore it unless it repeats
+    tempSpikeCount++;
+    if (tempSpikeCount < 3) ok = false;
+  }
+
+  if (ok) {
+    waterTempC = t;
+    tempValid = true;
+    lastGoodTempMs = now;
+    tempFailCount = 0;
+    tempSpikeCount = 0;
+  } else {
+    tempMarkFailure(now);
+  }
+}
+
+// -------------------- Web handlers --------------------
+void handleApi() {
+  gpsValid = gps.location.isValid() && gps.location.age() < 5000;
+  unsigned long now = millis();
+  unsigned long tempAge = tempValid ? (now - lastGoodTempMs) : 0;
+
+  String out = "{";
+  out += "\"tempValid\":" + String(tempValid ? "true" : "false") + ",";
+  out += "\"tempFound\":" + String(tempAddrFound ? "true" : "false") + ",";
+  out += "\"tempAge\":" + String(tempAge) + ",";
+  out += "\"temp\":" + jsonFloat(waterTempC, 2) + ",";
+  out += "\"ph\":" + jsonFloat(phValue, 2) + ",";
+  out += "\"phV\":" + jsonFloat(phVoltage, 3) + ",";
+  out += "\"phRaw\":" + String(phRaw) + ",";
+  out += "\"tds\":" + jsonFloat(tdsPpm, 1) + ",";
+  out += "\"tdsV\":" + jsonFloat(tdsVoltage, 3) + ",";
+  out += "\"tdsRaw\":" + String(tdsRaw) + ",";
+  out += "\"rainV\":" + jsonFloat(rainVoltage, 3) + ",";
+  out += "\"rainRaw\":" + String(rainRaw) + ",";
+  out += "\"relay\":" + String(relayOn ? "true" : "false") + ",";
+  out += "\"gpsValid\":" + String(gpsValid ? "true" : "false") + ",";
+  out += "\"gpsChars\":" + String(gps.charsProcessed()) + ",";
+  out += "\"lat\":" + (gpsValid ? jsonFloat(gps.location.lat(), 6) : String("null")) + ",";
+  out += "\"lng\":" + (gpsValid ? jsonFloat(gps.location.lng(), 6) : String("null")) + ",";
+  out += "\"sats\":" + (gps.satellites.isValid() ? String(gps.satellites.value()) : String("null")) + ",";
+  out += "\"hdop\":" + (gps.hdop.isValid() ? jsonFloat(gps.hdop.hdop(), 1) : String("null")) + ",";
+  out += "\"speed\":" + (gps.speed.isValid() ? jsonFloat(gps.speed.kmph(), 1) : String("null"));
+  out += "}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
+void handleRelay() {
+  if (!server.hasArg("state")) {
+    server.send(400, "text/plain; charset=utf-8", "Missing state=on/off");
+    return;
+  }
+  String state = server.arg("state");
+  state.toLowerCase();
+  if (state == "on") {
+    setRelay(true);
+  } else if (state == "off") {
+    setRelay(false);
+  } else {
+    server.send(400, "text/plain; charset=utf-8", "state must be on or off");
+    return;
+  }
+  server.send(200, "application/json", String("{\"relay\":") + (relayOn ? "true" : "false") + "}");
+}
+
+// -------------------- Setup / loop --------------------
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  analogReadResolution(12);
+  analogSetPinAttenuation(RAIN_PIN, ADC_11db);
+  analogSetPinAttenuation(PH_PIN, ADC_11db);
+  analogSetPinAttenuation(TDS_PIN, ADC_11db);
+
+  pinMode(RELAY_PIN, OUTPUT);
+  setRelay(false); // Safe default: relay OFF at startup.
+
+  GPSSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+
+  tempSensor.begin();
+  tempSensor.setWaitForConversion(false);
+  tempAddrFound = findTempSensor();
+  lastTempSearchMs = millis() ? millis() : 1;
+  Serial.println(tempAddrFound ? "[TEMP] DS18B20 found" : "[TEMP] DS18B20 NOT found (check 4.7k pull-up + wiring)");
+
+  readSensors();
+
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);
+  bool apStarted = WiFi.softAP(AP_SSID); // No password.
+  IPAddress ip = WiFi.softAPIP();
+
+  server.on("/", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-store");
+    server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+  });
+  server.on("/api", HTTP_GET, handleApi);
+  server.on("/relay", HTTP_GET, handleRelay);
+  server.onNotFound([]() {
+    server.send(404, "text/plain; charset=utf-8", "Not found. Open http://192.168.4.1");
+  });
+  server.begin();
+
+  Serial.println();
+  Serial.println("====== AQUA LMK ESP32-S3 ======");
+  Serial.printf("Wi-Fi AP: %s\n", AP_SSID);
+  Serial.printf("AP started: %s\n", apStarted ? "YES" : "NO");
+  Serial.print("Dashboard: http://");
+  Serial.println(ip);
+  Serial.println("Relay default: OFF");
+}
+
+void loop() {
+  while (GPSSerial.available()) {
+    gps.encode(GPSSerial.read());
+  }
+
+  updateTemperature();
+
+  if (millis() - lastSensorReadMs >= 500) {
+    readSensors();
+    lastSensorReadMs = millis();
+  }
+
+  server.handleClient();
+  delay(2);
+}

@@ -1,0 +1,33 @@
+Gps (A)
+Rx : 13
+tx : 12
+rj45 (B)
+MISO 1
+MOSI 4
+SCLK 5
+CSN 6
+ INT 7
+OLED (B)
+SCL 13
+SDA 12
+RES 11 
+DC 10 
+Cs 9
+BL 8
+
+Cảm biến mưa (A)
+AO : 3
+Rơ le (A)
+IN : 4
+PH (A)
+Po : 5 (Phân áp)
+Độ hòa tan (A) 
+AO : 8 (Phân pp)
+T1 : 7
+Đục (A)
+A : 9 (phân pp)
+Lora (E32 cả A và B)
+TXD : 18
+RXD : 17
+
+ (A là cái esp32s3 đặt trọng phao, B là cái nhận)

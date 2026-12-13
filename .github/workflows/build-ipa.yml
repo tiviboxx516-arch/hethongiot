@@ -1,0 +1,50 @@
+name: Build AquaFloat IPA
+
+# Chạy trên GitHub (miễn phí) để tạo file .ipa từ Windows.
+# Kết quả: tab Actions -> chọn lần chạy -> Artifacts -> AquaFloat-ipa.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cài XcodeGen
+        run: brew install xcodegen
+
+      - name: Tạo project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build + archive (không ký)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project AquaFloat.xcodeproj \
+            -scheme AquaFloat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/AquaFloat.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+      - name: Đóng gói .ipa
+        working-directory: ios
+        run: |
+          mkdir -p build/Payload
+          cp -R build/AquaFloat.xcarchive/Products/Applications/AquaFloat.app build/Payload/
+          cd build && zip -qry AquaFloat-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AquaFloat-ipa
+          path: ios/build/AquaFloat-unsigned.ipa

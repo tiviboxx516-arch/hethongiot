@@ -1,0 +1,58 @@
+name: AquaFloat
+options:
+  bundleIdPrefix: com.aquafloat
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  AquaFloat:
+    type: application
+    platform: iOS
+    sources:
+      - path: AquaFloat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aquafloat.app
+        PRODUCT_NAME: AquaFloat
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "2"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Aqua Float
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: "Ứng dụng cần truy cập mạng nội bộ để đọc dữ liệu từ phao thông minh."
+        NSBluetoothAlwaysUsageDescription: "Ứng dụng dùng Bluetooth để tìm và cấu hình phao A và trạm B ở gần."
+        NSBluetoothPeripheralUsageDescription: "Ứng dụng dùng Bluetooth để cấu hình phao A và trạm B."
+        NSBonjourServices:
+          - "_http._tcp"
+
+schemes:
+  AquaFloat:
+    build:
+      targets:
+        AquaFloat: all
+    run:
+      config: Debug
+    archive:
+      config: Release
