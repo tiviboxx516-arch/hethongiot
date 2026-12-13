@@ -14,6 +14,9 @@ on:
       - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -63,3 +66,13 @@ jobs:
           name: AquaFloat-ipa
           path: ${{ steps.find.outputs.dir }}/build/AquaFloat-unsigned.ipa
           if-no-files-found: error
+
+      # Tải trực tiếp không cần đăng nhập GitHub: tab Releases -> ipa-<số build>
+      - name: Đưa .ipa lên Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-${{ github.run_number }}
+          name: AquaFloat IPA build ${{ github.run_number }}
+          body: "IPA CHƯA KÝ. Ký và cài bằng Sideloadly / AltStore với Apple ID. iOS 15+."
+          prerelease: true
+          files: ${{ steps.find.outputs.dir }}/build/AquaFloat-unsigned.ipa
