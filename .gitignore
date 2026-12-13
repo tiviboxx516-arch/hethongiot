@@ -1,4 +1,5 @@
 ios/build/
 ios/*.xcodeproj/
+build/
 *.xcarchive
 .DS_Store
