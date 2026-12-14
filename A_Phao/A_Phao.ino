@@ -48,7 +48,7 @@
 #define PIN_BOOT      0
 #define RELAY_ACTIVE_LOW_DEFAULT 0   // sketch AQUA LMK: kích mức HIGH. Module kích LOW -> gõ lệnh relayinv
 
-#define TEST_MODE 1          // 1 = TEST: gửi LoRa mỗi 6 giây, không ngủ, không WiFi/cloud, không chặn ở trang cấu hình
+#define TEST_MODE 0          // 1 = TEST: gửi LoRa mỗi 6 giây, không ngủ, không WiFi/cloud, không chặn ở trang cấu hình
                              //     -> chạy ổn rồi đặt 0 để dùng thật (tiết kiệm pin)
 #define SLEEP_ENABLE (!TEST_MODE)
 #define LORA_BAUD 9600
@@ -118,8 +118,8 @@ const char* DEFAULT_SCRIPT_URL = "";
 
 enum { CH_TW, CH_TB, CH_PH, CH_TDS, NCH };
 //                      Tw    Tb    pH    TDS
-const float LO[NCH]   = {  0,    0,  2.0f,    0};   // pH < 2 hoặc > 12 = đầu đo/hiệu chuẩn sai, không hiển thị số rác
-const float HI[NCH]   = { 50,   50, 12.0f, 3000};
+const float LO[NCH]   = {  0,    0,  0.0f,    0};   // pH 0..14: chặn số rác bằng dải điện áp đầu đo trong calcPh()
+const float HI[NCH]   = { 50,   50, 14.0f, 3000};
 const float STEP[NCH] = {  3,    3,  1.5,  500};
 const float FEPS[NCH] = {0.01, 0.01, 0.002, 0.3};
 const uint16_t FN[NCH]= { 240,  240,   60,   60};
@@ -187,7 +187,7 @@ float readAdcVoltage(int pin) {
   return (totalMv / (float)samples) / 1000.0f;
 }
 float calcPh(float v) {
-  if (!isfinite(v)) return NAN;
+  if (!isfinite(v) || v < 0.2f || v > 3.2f) return NAN;   // đầu đo hở / mất nguồn: không lấy số rác
   float span = calV4 - calV7;
   if (span < 0.05f) return NAN;          // pH4 phải cao hơn pH7; span âm = hiệu chuẩn ngược -> bỏ
   float x = 7.0f + (v - calV7) * (4.0f - 7.0f) / span;
@@ -408,6 +408,8 @@ void measure() {
 
 // ------------------------------ GỬI DỮ LIỆU --------------------------------
 int iv(float x, float k) { return isnan(x) ? -9999 : (int)lroundf(x * k); }
+// kênh đang ngoài dải (lỗi đầu đo): gửi -9999 thay vì EMA cũ (tránh app hiện số cũ như pH 6.65 khi đo dung dịch pH 12)
+int ivCh(int c, float k) { return (ch[c].fl & FL_RANGE) ? -9999 : iv(ch[c].ema, k); }
 // 18 trường: seq,tw,tb,ph,tds,rain,bat,lat,lon,alerts,mode,relay,cloud,rel,flags,top,eta,peak
 String buildBody(bool cloudFlag) {
   uint32_t fl = 0; char rel[8];
@@ -415,8 +417,8 @@ String buildBody(bool cloudFlag) {
   rel[NCH] = 0;
   char b[220];
   snprintf(b, sizeof b, "%lu,%d,%d,%d,%d,%d,%d,%.5f,%.5f,%lX,%d,%d,%d,%s,%lX,%d,%d,%d",
-           (unsigned long)seq, iv(ch[CH_TW].ema, 100), iv(ch[CH_TB].ema, 100), iv(ch[CH_PH].ema, 100),
-           iv(ch[CH_TDS].ema, 1), (int)rainPct, (int)batMv, lat, lon,
+           (unsigned long)seq, iv(ch[CH_TW].ema, 100), iv(ch[CH_TB].ema, 100), ivCh(CH_PH, 100),
+           ivCh(CH_TDS, 1), (int)rainPct, (int)batMv, lat, lon,
            (unsigned long)alerts, lowBat ? 3 : baseMode, relayOn ? 1 : 0, cloudFlag ? 1 : 0, rel,
            (unsigned long)fl, topIdx, etaMin, peakHour());
   return String(b);
@@ -505,6 +507,7 @@ void idleSleep(uint32_t ms) {
 // --------------------------- BLE CẤU HÌNH (app) -----------------------------
 BLECharacteristic* bleTx = nullptr;
 String bleBuf;
+bool scanReq = false;                                  // app yêu cầu quét WiFi -> loop() xử lý (không chặn BLE task)
 bool bleOn = false; uint32_t bleStartMs = 0;
 String bSsid, bPass, bSheet, bScript;
 bool bRelayLow = false;
@@ -520,9 +523,9 @@ void bleSend(const String& s) {
   }
 }
 String bleJson() {
-  float p = isnan(ch[CH_PH].ema) ? -1 : ch[CH_PH].ema;
+  float p = (isnan(ch[CH_PH].ema) || (ch[CH_PH].fl & FL_RANGE)) ? -1 : ch[CH_PH].ema;
   float pv = isfinite(phVoltage) ? phVoltage : -1;
-  String j = "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.1\",\"ssid\":\"" + bSsid +
+  String j = "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.2\",\"ssid\":\"" + bSsid +
              "\",\"sheet\":\"" + bSheet + "\",\"script\":\"" + bScript +
              "\",\"rlow\":" + (bRelayLow ? "1" : "0") +
              ",\"cal7\":" + String(bCal7, 3) + ",\"cal4\":" + String(bCal4, 3) +
@@ -534,6 +537,7 @@ String bleJson() {
 void bleCmd(String c) {
   c.trim();
   if (c == "INFO" || c == "GET") { bleSend(bleJson()); return; }
+  if (c == "SCAN") { scanReq = true; return; }
   if (c.startsWith("SET ")) {
     String kv = c.substring(4); int eq = kv.indexOf('=');
     if (eq < 1) { bleSend("ERR key=value\n"); return; }
@@ -608,6 +612,24 @@ void stopBle() {
   bleTx = nullptr; bleOn = false;
   Serial.println("[BLE] tat de tiet kiem pin");
 }
+// Quét WiFi tại phao (app chọn mạng thay vì gõ tay). Gọi từ loop() vì scan đồng bộ vài giây.
+void bleScanWifi() {
+  bleSend("SCAN START\n");
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(false, false);                       // chỉ quét, không xoá cấu hình đã lưu
+  int n = WiFi.scanNetworks(false, true);
+  for (int i = 0; i < n && i < 20; i++) {
+    String s = WiFi.SSID(i);
+    if (!s.length()) continue;
+    s.replace("\\", "\\\\"); s.replace("\"", "\\\"");
+    bleSend("NET {\"s\":\"" + s + "\",\"r\":" + String(WiFi.RSSI(i)) +
+            ",\"e\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1) + "}\n");
+    delay(30);
+  }
+  bleSend("NET END\n");
+  WiFi.scanDelete();
+  WiFi.mode(WIFI_OFF);                                 // trả lại chế độ tiết kiệm pin
+}
 
 // ------------------------------ SETUP / LOOP -------------------------------
 void setup() {
@@ -637,6 +659,7 @@ void setup() {
 void loop() {
   uint32_t now = millis();
   if (bleOn && millis() - bleStartMs > BLE_WINDOW_MS) stopBle();
+  if (scanReq && bleOn) { scanReq = false; bleScanWifi(); }
   while (Serial.available()) { String l = Serial.readStringUntil('\n'); handleCmd(l); }
   uint8_t m = lowBat ? 3 : baseMode;
   uint32_t measMs = MEAS_S[m] * 1000UL, txMs = TX_S[m] * 1000UL;

@@ -29,6 +29,15 @@ struct BLEFinding: Identifiable, Equatable {
     let rssi: Int
 }
 
+/// Mạng WiFi thiết bị tự quét được (firmware trả về dòng NET {"s":..,"r":..,"e":..})
+struct WifiNet: Codable, Identifiable, Equatable {
+    var s: String
+    var r: Int
+    var e: Int
+    var id: String { s }
+    var secure: Bool { e == 1 }
+}
+
 final class BLEManager: NSObject, ObservableObject {
     static let serviceUUID = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     static let rxUUID = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -43,6 +52,8 @@ final class BLEManager: NSObject, ObservableObject {
     @Published var errorText: String?
     @Published var busy = false
     @Published var bluetoothOff = false
+    @Published var wifiNets: [WifiNet] = []
+    @Published var scanningWifi = false
 
     private var central: CBCentralManager!
     private var target: CBPeripheral?
@@ -52,6 +63,7 @@ final class BLEManager: NSObject, ObservableObject {
     private var names: [UUID: String] = [:]
     private var rxBuffer = ""
     private var pendingWrites: [Data] = []
+    private var scanTimeout: DispatchWorkItem?
 
     override init() {
         super.init()
@@ -102,6 +114,9 @@ final class BLEManager: NSObject, ObservableObject {
         pendingWrites = []
         rxBuffer = ""
         busy = false
+        wifiNets = []
+        scanningWifi = false
+        scanTimeout?.cancel()
     }
 
     // MARK: - Gửi lệnh (chia gói 20 byte)
@@ -139,6 +154,23 @@ final class BLEManager: NSObject, ObservableObject {
 
     func refreshInfo() {
         send("INFO")
+    }
+
+    /// Nhờ firmware quét WiFi tại chỗ, kết quả về qua SCAN START / NET / NET END.
+    func scanWifi() {
+        guard isConnected else { return }
+        wifiNets = []
+        scanningWifi = true
+        errorText = nil
+        send("SCAN")
+        scanTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.scanningWifi else { return }
+            self.scanningWifi = false
+            self.errorText = "Thiết bị không trả lời quét WiFi"
+        }
+        scanTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
     }
 }
 
@@ -247,9 +279,29 @@ extension BLEManager: CBPeripheralDelegate {
     }
 
     private func handle(_ line: String) {
+        if line == "SCAN START" {
+            scanningWifi = true
+            wifiNets = []
+            busy = false
+            return
+        }
+        if line == "NET END" {
+            scanningWifi = false
+            scanTimeout?.cancel()
+            busy = false
+            return
+        }
+        if line.hasPrefix("NET {"), let data = line.dropFirst(4).data(using: .utf8),
+           let net = try? JSONDecoder().decode(WifiNet.self, from: data) {
+            wifiNets = (wifiNets.filter { $0.s != net.s } + [net]).sorted { $0.r > $1.r }
+            busy = false
+            return
+        }
         if line.hasPrefix("{"), let data = line.data(using: .utf8),
            let decoded = try? JSONDecoder().decode(DeviceInfo.self, from: data) {
-            info = decoded
+            var device = decoded
+            if let p = device.ph, p < 0 { device.ph = nil }   // -1 = đầu đo ngoài dải, không phải pH thật
+            info = device
             busy = false
             return
         }

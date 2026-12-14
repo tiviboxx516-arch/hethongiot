@@ -181,6 +181,14 @@ struct DevicesView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SectionTitle(text: "Kết nối & Google Sheet", icon: "gear")
                 field("WiFi (SSID)", "Tên WiFi nhà", text: $ssid)
+                scanRow
+                if !ble.wifiNets.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(ble.wifiNets) { net in
+                            netRow(net)
+                        }
+                    }
+                }
                 field("Mật khẩu WiFi", "Để trống nếu không đổi", text: $password, secure: true)
                 field("Link Google Sheet", "https://docs.google.com/spreadsheets/d/…", text: $sheet)
                 field("URL Apps Script", "https://script.google.com/macros/s/…/exec", text: $script)
@@ -355,6 +363,58 @@ struct DevicesView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             ble.refreshInfo()
         }
+    }
+
+    private var scanRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                ble.scanWifi()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .bold))
+                    Text(ble.scanningWifi ? "Đang quét…" : "Quét WiFi")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(Theme.aqua)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Theme.aqua.opacity(ble.scanningWifi ? 0.08 : 0.16), in: Capsule())
+            }
+            .disabled(ble.scanningWifi)
+            if !ble.wifiNets.isEmpty {
+                Text("Chọn mạng bên dưới")
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private func netRow(_ net: WifiNet) -> some View {
+        let selected = net.s == ssid
+        return Button {
+            ssid = net.s
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: net.secure ? "lock.fill" : "wifi")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? Theme.aqua : Theme.muted)
+                Text(net.s)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                Text("\(net.r) dBm")
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(selected ? Theme.aqua.opacity(0.14) : Color.white.opacity(0.04),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func field(_ title: String, _ placeholder: String, text: Binding<String>, secure: Bool = false) -> some View {

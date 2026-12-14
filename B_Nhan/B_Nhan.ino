@@ -303,7 +303,7 @@ void bleSend(const String& s) {
   }
 }
 String bleJson() {
-  return "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.1\",\"ssid\":\"" + bSsid +
+  return "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.2\",\"ssid\":\"" + bSsid +
          "\",\"sheet\":\"" + bSheet + "\",\"script\":\"" + bScript +
          "\",\"pass\":" + (bPass.length() ? "1" : "0") +
          ",\"net\":" + (netOk ? "1" : "0") + ",\"eth\":" + (ethUp ? "1" : "0") +
@@ -314,9 +314,26 @@ void bleSave() {
   pf.putString("ssid", bSsid); pf.putString("pass", bPass);
   pf.putString("sheet", bSheet); pf.putString("script", bScript);
 }
+bool scanReq = false;                                  // app yêu cầu quét WiFi -> loop() xử lý
+// Quét WiFi tại trạm B; giữ nguyên AP_STA vì B đang chạy web/cloud.
+void bleScanWifi() {
+  bleSend("SCAN START\n");
+  int n = WiFi.scanNetworks(false, true);
+  for (int i = 0; i < n && i < 20; i++) {
+    String s = WiFi.SSID(i);
+    if (!s.length()) continue;
+    s.replace("\\", "\\\\"); s.replace("\"", "\\\"");
+    bleSend("NET {\"s\":\"" + s + "\",\"r\":" + String(WiFi.RSSI(i)) +
+            ",\"e\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1) + "}\n");
+    delay(30);
+  }
+  bleSend("NET END\n");
+  WiFi.scanDelete();
+}
 void bleCmd(String c) {
   c.trim();
   if (c == "INFO" || c == "GET") { bleSend(bleJson()); return; }
+  if (c == "SCAN") { scanReq = true; return; }
   if (c.startsWith("SET ")) {
     String kv = c.substring(4); int eq = kv.indexOf('=');
     if (eq < 1) { bleSend("ERR key=value\n"); return; }
@@ -393,6 +410,7 @@ void setup() {
   startBle();
 }
 void loop() {
+  if (scanReq) { scanReq = false; bleScanWifi(); }
   loraPoll();
   web.handleClient();
   static uint32_t lastDraw = 0;

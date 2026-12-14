@@ -65,7 +65,7 @@ Phao A ──(WiFi)──► Google Sheet  ◄──(apps script JSON)── iPh
    - B: **Adafruit ST7735 and ST7789 Library**, **Adafruit GFX Library**, **Adafruit BusIO**
    - BLE, WiFi, WebServer… có sẵn trong core esp32.
 4. Mở `A_Phao/A_Phao.ino` và `B_Nhan/B_Nhan.ino` → Upload.
-5. A đang để `TEST_MODE 1` (gửi LoRa mỗi 6 giây, không WiFi/cloud/ngủ). Chạy thử xong đổi thành `0` để dùng thật.
+5. A đặt `TEST_MODE 0` (chạy thật: ngủ tiết kiệm pin, gửi theo chu kỳ). Muốn test nhanh thì đổi thành `1` (gửi LoRa mỗi 6 giây, không ngủ/WiFi).
 
 E32 hai đầu phải cùng kênh, cùng tốc độ không khí, UART 9600 8N1, chế độ trong suốt (M0 = M1 = GND).
 
@@ -76,7 +76,8 @@ E32 hai đầu phải cùng kênh, cùng tốc độ không khí, UART 9600 8N1,
 - Bật nguồn A → trong **10 phút** phát BLE tên **`AQUA-A`**.
 - B cắm điện → phát BLE thường trực tên **`AQUA-B`**.
 - App → tab **Thiết bị** → quét → kết nối → nhập:
-  - WiFi SSID / mật khẩu
+  - WiFi: bấm **Quét WiFi** → thiết bị quét tại chỗ → chọn mạng trong danh sách (không phải gõ tay tên WiFi)
+  - Mật khẩu WiFi
   - Link Google Sheet
   - URL Apps Script (`/exec`)
   - Đảo mức rơ le (nếu module kích LOW)
@@ -91,6 +92,7 @@ Giao thức BLE dùng Nordic UART (`6E400001-…`), lệnh dạng text:
 | `SET key=value` | `ssid`, `pass`, `sheet`, `script`, `rlow`, `relay`, `ph7`, `ph4` |
 | `SAVE` | Ghi NVS và khởi động lại |
 | `REBOOT` | Khởi động lại |
+| `SCAN` | Quét WiFi tại thiết bị, trả `SCAN START` → `NET {"s":..,"r":..,"e":..}` → `NET END` |
 
 Vẫn có đường cấu hình cũ: giữ nút **BOOT** khi cấp nguồn → WiFi `PhaoA-Setup` → `http://192.168.4.1`; B: WiFi `PhaoB` (mật khẩu `12345678`) → `http://192.168.4.1/config`.
 
@@ -123,7 +125,7 @@ Bản Node (`cloud/server.js`) vẫn dùng được nhưng app hiện đọc JSO
 3. Rửa sạch, ngâm dung dịch **pH 4.0**, bấm **pH 4.0**.
 4. Chênh lệch điện áp (span) phải **0.3–0.6 V** với module 5 V thông dụng (0.2–0.4 V với module 3.3 V). Span âm hoặc quá nhỏ = làm lại đúng thứ tự pH 7 trước, pH 4 sau.
 
-Code coi pH ngoài **2.0–12.0** là lỗi đầu đo/hiệu chuẩn: app hiện `—` và bật cảnh báo cảm biến, không hiển thị số rác kiểu `0.60`.
+Code chấp nhận pH **0–14** (đo được cả dung dịch kiềm mạnh như pH 12). Chỉ khi **điện áp đầu đo ra ngoài 0.2–3.2 V** (hở dây, mất nguồn module) mới coi là lỗi: firmware gửi `-9999` / `ph:-1`, app hiện `—` và bật cảnh báo cảm biến thay vì hiện lại số cũ (lỗi cũ: đo pH 12 mà app vẫn hiện 6.65 của ao).
 
 Có thể hiệu chuẩn từ web B: nút **pH 7.0 / pH 4.0** (lệnh đi LoRa xuống A).
 
@@ -156,6 +158,13 @@ Máy này không có Xcode nên **không ký được IPA trực tiếp**. Cách
 
 Lưu ý: IPA tạo ra **chưa ký**, không cài thẳng bằng AirDrop. Apple ID miễn phí hết hạn sau **7 ngày**; tài khoản Developer 99 USD/năm ký 1 năm. iOS sẽ hỏi quyền **Bluetooth** và **Mạng nội bộ** — phải cho phép.
 
+### App Android (`.apk`)
+
+- Kotlin + Jetpack Compose, **Android 8.0+** (API 26), cùng 5 tab và đầy đủ tính năng như bản iOS (BLE, Google Sheet, LAN, biểu đồ tự vẽ).
+- APK trong thư mục `build/` đã **ký sẵn** bằng `android/aqua-release.jks` (mật khẩu `aquafloat`, alias `aquafloat`) nên cài trực tiếp: bật *Cài đặt từ nguồn không xác định* rồi mở file.
+- Lần đầu mở app, cấp quyền **Thiết bị lân cận / Bluetooth** để quét AQUA-A, AQUA-B. Android không hỏi quyền mạng nội bộ.
+- Build lại: `cd android` rồi `gradle assembleRelease` (cần JDK 17+ và Android SDK 34; `local.properties` trỏ tới SDK).
+
 ---
 
 ## 9. Ngưỡng & chế độ (trong `A_Phao.ino`)
@@ -180,6 +189,8 @@ Bit cảnh báo: 0 pH thấp, 1 pH cao, 2 TDS cao, 3 nhiệt cao, 6 mưa, 7–9 
 | Không thấy `AQUA-A` | A chỉ phát BLE 10 phút sau khi cấp nguồn → reset A; bật Bluetooth + quyền trong iOS |
 | App không lưu cấu hình | Bấm **Lưu & khởi động lại**, chờ A/B khởi động lại rồi kết nối lại |
 | pH ra 0.60 hoặc số vô lý | Hiệu chuẩn lại pH 7 → pH 4; kiểm tra `PH_HAS_DIVIDER` và điện áp trong app |
+| Đo pH 12 mà app hiện số cũ (6.65) | Đã sửa ở fw 1.2: nạp lại `A_Phao.ino`; nếu vẫn cũ, nạp cả app 1.2 (app cũ giữ số cuối) |
+| Bấm **Quét WiFi** không ra mạng | A chỉ quét khi còn trong 10 phút BLE; B luôn quét. Chờ ~5–10 giây, giữ app ở tab Thiết bị |
 | Không có nhiệt độ | Thiếu trở 4.7k, sai chân 12, DS18B20 lỗi |
 | B không nhận LoRa | Đảo 17/18, khác kênh/tốc độ không khí, thiếu anten, nguồn E32 yếu |
 | Rơ le không nhảy | Bật đảo mức rơ le; kiểm tra chân 4 và nguồn module |

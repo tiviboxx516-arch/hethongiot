@@ -204,7 +204,7 @@ struct SettingsView: View {
         GlassCard {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(text: "Về ứng dụng", icon: "drop.fill")
-                Text("Aqua Float · phiên bản 1.1")
+                Text("Aqua Float · phiên bản 1.2")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 Text("Phao A đo pH, TDS, nhiệt độ nước, mưa, GPS và gửi LoRa về trạm B. Trạm B hiển thị, đẩy Google Sheet và điều khiển rơ le. Lịch sử trên app chỉ lưu trong RAM, dữ liệu dài hạn nằm trong Google Sheet.")
