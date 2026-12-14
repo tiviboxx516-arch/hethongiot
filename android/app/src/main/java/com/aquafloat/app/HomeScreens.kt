@@ -165,12 +165,12 @@ private fun Hero(snap: Snapshot) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            number(snap.tempC, 1),
+                            number(snap.tempC, 2),
                             color = Theme.text,
-                            fontSize = 62.sp,
+                            fontSize = 54.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(" °C", color = Theme.muted, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text(" °C", color = Theme.muted, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.weight(1f))
                     Column(horizontalAlignment = Alignment.End) {

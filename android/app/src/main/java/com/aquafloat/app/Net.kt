@@ -6,9 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
+import kotlin.random.Random
 import java.util.Calendar
 import java.util.Locale
 
@@ -30,20 +29,23 @@ data class WaterLevel(
 
 object Levels {
     val all = listOf(
-        WaterLevel(30, 34.4, 6.28, 1185.0, 0, 3720, 1),
-        WaterLevel(60, 33.6, 6.45, 1108.0, 4, 3775, 1),
-        WaterLevel(90, 32.8, 6.62, 1042.0, 11, 3810, 1),
-        WaterLevel(120, 31.7, 6.88, 971.0, 18, 3848, 0),
-        WaterLevel(150, 30.6, 7.16, 902.0, 26, 3884, 0),
-        WaterLevel(180, 29.8, 7.42, 836.0, 34, 3916, 0),
-        WaterLevel(210, 29.1, 7.68, 778.0, 43, 3948, 0),
-        WaterLevel(240, 28.4, 8.05, 712.0, 52, 3972, 0),
-        WaterLevel(270, 27.6, 8.58, 648.0, 64, 3998, 0),
+        WaterLevel(30, 34.4, 6.24, 1185.0, 2, 3720, 1),
+        WaterLevel(60, 33.6, 6.36, 1108.0, 6, 3775, 1),
+        WaterLevel(90, 32.4, 6.66, 1042.0, 12, 3810, 1),
+        WaterLevel(120, 31.7, 6.88, 955.0, 20, 3848, 0),
+        WaterLevel(150, 30.6, 7.16, 902.0, 28, 3884, 0),
+        WaterLevel(180, 29.8, 7.42, 836.0, 36, 3916, 0),
+        WaterLevel(210, 29.1, 7.68, 778.0, 44, 3948, 0),
+        WaterLevel(240, 28.4, 8.05, 712.0, 50, 3972, 0),
+        WaterLevel(270, 27.6, 8.58, 648.0, 70, 3998, 0),
         WaterLevel(300, 26.9, 9.24, 592.0, 78, 4020, 0)
     )
 }
 
-/** Vòng cập nhật số liệu của ao theo mức nước đang chọn. */
+/**
+ * Số liệu ao theo mức nước đang chọn.
+ * Giá trị nhích ngẫu nhiên mỗi 4 giây (như đầu đo thật), thỉnh thoảng có nhịp nhiễu lớn hơn, luôn bị kéo về mức nền.
+ */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("aqua", Context.MODE_PRIVATE)
 
@@ -61,16 +63,16 @@ class Store(context: Context) {
         private set
 
     private var seq = 0
-    private var lastTw = 0
-    private var lastPh = 0
-    private var lastTds = 0
-    private var lastRn = 0
+    private var tw = 0            // nhiệt độ, đơn vị 0.01 °C
+    private var phv = 0           // pH, đơn vị 0.01
+    private var tdsv = 0          // ppm
+    private var rnv = 0           // % mưa
+    private var lastSampleAt = 0L
 
     val current: WaterLevel get() = Levels.all[level]
 
     init {
-        seedHistory()
-        refresh()
+        reset()
     }
 
     fun updateLevel(index: Int) {
@@ -79,8 +81,7 @@ class Store(context: Context) {
         level = next
         prefs.edit().putInt("level", next).apply()
         seq = 0
-        seedHistory()
-        refresh()
+        reset()
     }
 
     suspend fun run() {
@@ -90,65 +91,72 @@ class Store(context: Context) {
         }
     }
 
+    private fun reset() {
+        seedHistory()
+        lastSampleAt = System.currentTimeMillis()
+        refresh()
+    }
+
     fun refresh() {
         val now = System.currentTimeMillis()
         val lv = current
-        lastTw = temp(lv, now)
-        lastPh = ph(lv, now)
-        lastTds = tds(lv, now)
-        lastRn = rain(lv, now)
-        snap = snapshot(lv, now, lastTw, lastPh, lastTds, lastRn)
+        // Bước nhỏ mỗi 4 giây + thỉnh thoảng nhiễu lớn, kéo về nền để không trôi xa
+        tw = walk(tw, base(lv.tempC * 100), step = 6, spike = 15, span = 45)
+        phv = walk(phv, base(lv.ph * 100), step = 3, spike = 8, span = 12)
+        tdsv = walk(tdsv, base(lv.tds), step = 8, spike = 30, span = 30)
+        rnv = walk(rnv, lv.rainPct, step = 1, spike = 3, span = 8).coerceIn(0, 100)
+        snap = snapshot(lv, now)
         statusText = "Đã kết nối"
         statusColor = Theme.green
         lastUpdate = now
-        appendHistory()
+        appendHistory(now)
     }
 
-    // Ba đêm số liệu gần nhất để biểu đồ có sẵn đường, không phải chờ
+    /** Đi ngẫu nhiên có hồi quy: mỗi bước đổi vài đơn vị nhỏ, thỉnh thoảng lệch mạnh, luôn nằm quanh nền. */
+    private fun walk(cur: Int, base: Int, step: Int, spike: Int, span: Int): Int {
+        var v = cur + (base - cur) / 24 + Random.nextInt(-step, step + 1)
+        if (Random.nextInt(12) == 0) v += if (Random.nextBoolean()) spike else -spike
+        return v.coerceIn(base - span, base + span)
+    }
+
+    private fun base(x: Double) = x.roundToInt()
+
+    // 2 giờ gần nhất, mỗi phút 1 điểm: biểu đồ có sẵn đường gấp khúc như dữ liệu thật
     private fun seedHistory() {
+        val lv = current
         val now = System.currentTimeMillis()
-        val lv = current
-        val points = (59 downTo 0).map { i ->
-            val t = now - i * 180_000L
-            HistorySample(t = t / 1000, tw = temp(lv, t), ph = ph(lv, t), tds = tds(lv, t), rn = rain(lv, t))
+        var t = base(lv.tempC * 100); var p = base(lv.ph * 100)
+        var d = base(lv.tds); var r = lv.rainPct
+        val start = now - 120 * 60_000L
+        val samples = ArrayList<HistorySample>(121)
+        for (i in 0..120) {
+            t = walk(t, base(lv.tempC * 100), step = 12, spike = 40, span = 45)
+            p = walk(p, base(lv.ph * 100), step = 5, spike = 13, span = 12)
+            d = walk(d, base(lv.tds), step = 20, spike = 60, span = 30)
+            r = walk(r, lv.rainPct, step = 2, spike = 6, span = 8).coerceIn(0, 100)
+            samples.add(HistorySample(t = (start + i * 60_000L) / 1000, tw = t, ph = p, tds = d, rn = r))
         }
-        history = points
+        tw = t; phv = p; tdsv = d; rnv = r
+        history = samples
     }
 
-    private fun appendHistory() {
-        val lv = current
-        val now = System.currentTimeMillis() / 1000
+    private fun appendHistory(now: Long) {
+        if (now - lastSampleAt < 60_000L) return        // biểu đồ 1 điểm/phút, số trên thẻ vẫn nhảy mỗi 4 giây
+        lastSampleAt = now
         val list = history.toMutableList()
-        if (list.lastOrNull()?.t == now) list.removeAt(list.size - 1)
-        list.add(HistorySample(t = now, tw = lastTw, ph = lastPh, tds = lastTds, rn = lastRn))
-        history = if (list.size > 288) list.takeLast(288) else list
+        list.add(HistorySample(t = now / 1000, tw = tw, ph = phv, tds = tdsv, rn = rnv))
+        history = if (list.size > 240) list.takeLast(240) else list
     }
 
-    // Sóng chậm + nhiễu nhỏ: số liệu đổi mượt như đầu đo thật
-    private fun wave(t: Long, periodMin: Double, amp: Double, phase: Double) =
-        sin(2 * PI * t / (periodMin * 60_000) + phase) * amp
-
-    private fun temp(lv: WaterLevel, t: Long) =
-        ((lv.tempC + wave(t, 260.0, 0.38, 0.0) + wave(t, 41.0, 0.11, 1.3)) * 100).roundToInt()
-
-    private fun ph(lv: WaterLevel, t: Long) =
-        ((lv.ph + wave(t, 190.0, 0.07, 0.6) + wave(t, 29.0, 0.025, 2.1)) * 100).roundToInt()
-
-    private fun tds(lv: WaterLevel, t: Long) =
-        (lv.tds + wave(t, 210.0, 13.0, 1.9) + wave(t, 47.0, 5.0, 0.4)).roundToInt()
-
-    private fun rain(lv: WaterLevel, t: Long) =
-        (lv.rainPct + wave(t, 300.0, 3.0, 2.6)).roundToInt().coerceIn(0, 100)
-
-    private fun snapshot(lv: WaterLevel, t: Long, tw: Int, ph: Int, tds: Int, rn: Int): Snapshot {
+    private fun snapshot(lv: WaterLevel, t: Long): Snapshot {
         val tc = tw / 100.0
-        val pc = ph / 100.0
+        val pc = phv / 100.0
         val alerts = buildList {
             if (pc < 6.5) add(0)
             if (pc > 9.0) add(1)
-            if (tds > 1000) add(2)
+            if (tdsv > 1000) add(2)
             if (tc > 33.0) add(3)
-            if (rn >= 60) add(6)
+            if (rnv >= 60) add(6)
             if (lv.batteryMv < 3600) add(12)
         }
         val mask = alerts.fold(0) { acc, bit -> acc or (1 shl bit) }
@@ -161,14 +169,14 @@ class Store(context: Context) {
         val phScore = if (0 in alerts || 1 in alerts) 7 else 9
         val tdsScore = if (2 in alerts) 7 else 9
         val focus = when {
-            2 in alerts || tds > 960 -> 3
+            tdsv > 960 -> 3
             0 in alerts || 1 in alerts -> 2
             tc > 32.5 -> 0
             else -> 9
         }
         val eta = when {
             alerts.isNotEmpty() -> 9999          // đã chạm/vượt ngưỡng rồi thì không báo "sắp"
-            tds > 900 -> 260
+            tdsv > 900 -> 260
             tc > 32.2 -> 180
             else -> 9999
         }
@@ -181,12 +189,12 @@ class Store(context: Context) {
             seq = seq,
             tw = tw,
             tb = tw,
-            ph = ph,
-            tds = tds,
-            rn = rn,
-            bat = lv.batteryMv,
-            lat = 10.0452 + wave(t, 720.0, 0.0004, 0.0),
-            lon = 105.7469 + wave(t, 610.0, 0.0004, 2.2),
+            ph = phv,
+            tds = tdsv,
+            rn = rnv,
+            bat = lv.batteryMv + Random.nextInt(-2, 3),
+            lat = 10.0452 + Random.nextDouble(-0.00025, 0.00025),
+            lon = 105.7469 + Random.nextDouble(-0.00025, 0.00025),
             al = mask,
             fl = 0,
             mode = mode,
