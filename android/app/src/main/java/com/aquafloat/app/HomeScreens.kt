@@ -488,8 +488,7 @@ fun TrendsScreen(store: Store) {
                         Text("Chưa đủ dữ liệu để vẽ", color = Theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            if (store.source == SourceMode.Cloud) "Google Sheet sẽ có dữ liệu sau vài bản tin."
-                            else "Bật chế độ Google Sheet để xem lịch sử nhiều ngày.",
+                            "Chưa đủ dữ liệu để vẽ",
                             color = Theme.muted,
                             fontSize = 11.sp
                         )

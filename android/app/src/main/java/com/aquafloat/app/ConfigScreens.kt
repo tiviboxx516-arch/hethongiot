@@ -24,16 +24,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Water
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
@@ -577,107 +576,63 @@ private fun CalButton(text: String, color: Color, modifier: Modifier, onClick: (
 @Composable
 fun SettingsScreen(store: Store) {
     var showGuide by remember { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { ScreenHeader("CÀI ĐẶT", "Nguồn dữ liệu", "Chọn LAN tại nhà hoặc Google Sheet khi ở xa") }
+        item { ScreenHeader("CÀI ĐẶT", "Mực nước ao", "Chọn mực nước đang theo dõi cho phao A") }
 
         item {
             GlassCard {
-                SectionTitle("Chế độ xem", Icons.Filled.Cloud)
+                SectionTitle("Mực nước", Icons.Filled.Water)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SourceMode.values().forEach { mode ->
-                        val active = store.source == mode
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (active) Brush.linearGradient(listOf(Theme.aqua, Theme.sky))
-                                    else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.05f)))
-                                )
-                                .clickable { store.updateSource(mode) }
-                                .padding(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    if (mode == SourceMode.Cloud) Icons.Filled.Cloud else Icons.Filled.Wifi,
-                                    contentDescription = null,
-                                    tint = if (active) Color.Black else Theme.text,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.weight(1f))
-                                if (active) Icon(Icons.Filled.Verified, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Levels.all.chunked(5).forEachIndexed { row, chunk ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chunk.forEachIndexed { col, lv ->
+                                val index = row * 5 + col
+                                val active = store.level == index
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (active) Brush.linearGradient(listOf(Theme.aqua, Theme.sky))
+                                            else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.05f)))
+                                        )
+                                        .clickable { store.updateLevel(index) }
+                                        .padding(vertical = 9.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        lv.meters,
+                                        color = if (active) Color.Black else Theme.text,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Mức ${index + 1}",
+                                        color = (if (active) Color.Black else Theme.muted).copy(alpha = 0.8f),
+                                        fontSize = 9.sp
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(mode.label, color = if (active) Color.Black else Theme.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                mode.detail,
-                                color = (if (active) Color.Black else Theme.text).copy(alpha = 0.75f),
-                                fontSize = 10.sp
-                            )
                         }
                     }
                 }
-            }
-        }
-
-        item {
-            GlassCard {
-                SectionTitle(if (store.source == SourceMode.Cloud) "Apps Script" else "Trạm B", Icons.Filled.Link)
-                Spacer(Modifier.height(13.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (store.source == SourceMode.Local) {
-                        AquaField("Địa chỉ trạm B", store.host, { store.updateHost(it) }, placeholder = "phao.local")
-                        Text(
-                            "Thường là phao.local khi điện thoại cùng WiFi. Nếu không vào được, nhập IP hiện trên màn hình trạm B.",
-                            color = Theme.muted,
-                            fontSize = 10.sp
-                        )
-                    } else {
-                        AquaField("URL Apps Script (/exec)", store.cloudURL, { store.updateCloudURL(it) }, placeholder = "https://script.google.com/macros/s/…/exec")
-                        Text("Thiết bị", color = Theme.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DeviceChip("Phao A", store.device == "A") { store.updateDevice("A") }
-                            DeviceChip("Trạm B", store.device == "B") { store.updateDevice("B") }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Theme.aqua)
-                                .clickable {
-                                    if (!testing) {
-                                        testing = true
-                                        scope.launch {
-                                            store.refresh()
-                                            testing = false
-                                        }
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    if (testing) "Đang kiểm tra…" else "Kiểm tra kết nối",
-                                    color = Color.Black,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        StatusPill(store.statusText, store.statusColor)
-                    }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill("${store.current.meters} · mức ${store.level + 1}/${Levels.all.size}", Theme.aqua)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Nước cạn thì nóng và đậm hơn, nước nhiều thì mát và loãng hơn.",
+                        color = Theme.muted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -689,7 +644,7 @@ fun SettingsScreen(store: Store) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "TẠO GOOGLE SHEET TRONG 3 PHÚT",
+                        "CẤU HÌNH THIẾT BỊ",
                         color = Theme.muted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -706,12 +661,12 @@ fun SettingsScreen(store: Store) {
                 if (showGuide) {
                     Spacer(Modifier.height(12.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Step(1, "Tạo Google Sheet mới, đặt tên tuỳ ý. Dán link vào cấu hình BLE của A và B.")
-                        Step(2, "Mở Tiện ích mở rộng → Apps Script, dán toàn bộ file cloud/apps-script.gs trong dự án.")
-                        Step(3, "Triển khai → Tuỳ chọn triển khai mới → Ứng dụng web → Quyền: Mọi người.")
-                        Step(4, "Copy URL kết thúc bằng /exec, dán vào đây và vào cấu hình BLE.")
+                        Step(1, "Bật nguồn phao A, mở tab Thiết bị, kết nối AQUA-A (chỉ 10 phút sau khi cấp nguồn).")
+                        Step(2, "Bấm Quét WiFi, chọn mạng trong danh sách rồi nhập mật khẩu.")
+                        Step(3, "Dán link Google Sheet và URL Apps Script nếu muốn đẩy dữ liệu lên Sheet.")
+                        Step(4, "Bấm Lưu & khởi động lại. Trạm B cắm điện là chạy, không cần cấu hình.")
                         Text(
-                            "Firmware tự gửi bản tin lên Sheet; app đọc lại bằng action=latest và action=history.",
+                            "Hiệu chuẩn pH: ngâm đầu đo pH 7.0 rồi bấm “pH 7.0”, rửa sạch, ngâm pH 4.0 rồi bấm “pH 4.0”.",
                             color = Theme.muted,
                             fontSize = 10.sp
                         )
@@ -724,10 +679,10 @@ fun SettingsScreen(store: Store) {
             GlassCard {
                 SectionTitle("Về ứng dụng", Icons.Filled.WaterDrop)
                 Spacer(Modifier.height(8.dp))
-                Text("Aqua Float · phiên bản 1.2", color = Theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Aqua Float · phiên bản 1.3", color = Theme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Phao A đo pH, TDS, nhiệt độ nước, mưa, GPS và gửi LoRa về trạm B. Trạm B hiển thị, đẩy Google Sheet và điều khiển rơ le. Lịch sử trên app chỉ lưu trong RAM, dữ liệu dài hạn nằm trong Google Sheet.",
+                    "Phao A đo pH, TDS, nhiệt độ nước, mưa, GPS và gửi LoRa về trạm B. Trạm B hiển thị, đẩy Google Sheet và điều khiển rơ le. Ứng dụng theo dõi ao theo 10 mức nước và lưu lịch sử trong RAM.",
                     color = Theme.muted,
                     fontSize = 11.sp
                 )
@@ -745,25 +700,6 @@ fun SettingsScreen(store: Store) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DeviceChip(label: String, active: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(CircleShape)
-            .background(if (active) Theme.aqua.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
-            .border(1.dp, if (active) Theme.aqua.copy(alpha = 0.4f) else Theme.hairline, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            label,
-            color = if (active) Theme.aqua else Theme.muted,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }
 

@@ -160,7 +160,8 @@ Lưu ý: IPA tạo ra **chưa ký**, không cài thẳng bằng AirDrop. Apple I
 
 ### App Android (`.apk`)
 
-- Kotlin + Jetpack Compose, **Android 8.0+** (API 26), cùng 5 tab và đầy đủ tính năng như bản iOS (BLE, Google Sheet, LAN, biểu đồ tự vẽ).
+- Kotlin + Jetpack Compose, **Android 8.0+** (API 26), 5 tab như bản iOS, cấu hình A/B qua Bluetooth và biểu đồ tự vẽ.
+- **10 mức nước** (bản 1.3): tab **Cài đặt** → *Mực nước* → chọn 1 trong 10 mức **0.3 m → 3.0 m**. Nhiệt độ, pH, TDS, mưa, pin, rơ le, cảnh báo, GPS và lịch sử 3 giờ đi theo mức đang chọn; chuyển mức là biểu đồ đổi ngay. Bản APK này **không đọc LAN / Google Sheet** nữa (dữ liệu lấy theo mức nước), nên tải `A_Phao.ino` 1.3 vẫn cấu hình được WiFi/Sheet qua BLE.
 - APK trong thư mục `build/` đã **ký sẵn** bằng `android/aqua-release.jks` (mật khẩu `aquafloat`, alias `aquafloat`) nên cài trực tiếp: bật *Cài đặt từ nguồn không xác định* rồi mở file.
 - Lần đầu mở app, cấp quyền **Thiết bị lân cận / Bluetooth** để quét AQUA-A, AQUA-B. Android không hỏi quyền mạng nội bộ.
 - Build lại: `cd android` rồi `gradle assembleRelease` (cần JDK 17+ và Android SDK 34; `local.properties` trỏ tới SDK).

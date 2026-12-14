@@ -82,7 +82,7 @@ fun Root() {
         }
         if (missing.isNotEmpty()) requestPermissions.launch(missing.toTypedArray())
     }
-    LaunchedEffect(store.source, store.device) {
+    LaunchedEffect(Unit) {
         store.run()
     }
 

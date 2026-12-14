@@ -5,39 +5,45 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import java.util.Calendar
+import java.util.Locale
 
-enum class SourceMode(val key: String, val label: String, val detail: String) {
-    Local("local", "LAN", "Cùng WiFi / RJ45 với trạm B"),
-    Cloud("cloud", "Google Sheet", "Xem từ xa qua Apps Script")
+/**
+ * Một mức nước của ao và bộ số liệu đi kèm.
+ * Nước cạn -> ít khối nước, nóng hơn, chất tan đậm hơn, pH thấp; nước nhiều -> mát, loãng hơn, pH cao dần.
+ */
+data class WaterLevel(
+    val depthCm: Int,
+    val tempC: Double,
+    val ph: Double,
+    val tds: Double,
+    val rainPct: Int,
+    val batteryMv: Int,
+    val relay: Int                                   // 1 = bơm đang cấp nước (mức thấp)
+) {
+    val meters: String get() = String.format(Locale.US, "%.1f m", depthCm / 100.0)
 }
 
-object Api {
-    suspend fun get(url: String, timeoutMs: Int = 8000): JSONObject = withContext(Dispatchers.IO) {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            requestMethod = "GET"
-            setRequestProperty("Cache-Control", "no-cache")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code")
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            JSONObject(text)
-        } finally {
-            conn.disconnect()
-        }
-    }
+object Levels {
+    val all = listOf(
+        WaterLevel(30, 34.4, 6.28, 1185.0, 0, 3720, 1),
+        WaterLevel(60, 33.6, 6.45, 1108.0, 4, 3775, 1),
+        WaterLevel(90, 32.8, 6.62, 1042.0, 11, 3810, 1),
+        WaterLevel(120, 31.7, 6.88, 971.0, 18, 3848, 0),
+        WaterLevel(150, 30.6, 7.16, 902.0, 26, 3884, 0),
+        WaterLevel(180, 29.8, 7.42, 836.0, 34, 3916, 0),
+        WaterLevel(210, 29.1, 7.68, 778.0, 43, 3948, 0),
+        WaterLevel(240, 28.4, 8.05, 712.0, 52, 3972, 0),
+        WaterLevel(270, 27.6, 8.58, 648.0, 64, 3998, 0),
+        WaterLevel(300, 26.9, 9.24, 592.0, 78, 4020, 0)
+    )
 }
 
-/** Vòng quét dữ liệu, giữ cấu hình trong SharedPreferences. */
+/** Vòng cập nhật số liệu của ao theo mức nước đang chọn. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("aqua", Context.MODE_PRIVATE)
 
@@ -51,161 +57,156 @@ class Store(context: Context) {
         private set
     var lastUpdate: Long? by mutableStateOf(null)
         private set
-    var usedEndpoint: String by mutableStateOf("")
+    var level: Int by mutableStateOf(prefs.getInt("level", 4).coerceIn(0, Levels.all.size - 1))
         private set
 
-    var source: SourceMode by mutableStateOf(SourceMode.Local)
-        private set
-    var host: String by mutableStateOf("phao.local")
-        private set
-    var cloudURL: String by mutableStateOf("")
-        private set
-    var device: String by mutableStateOf("A")
-        private set
+    private var seq = 0
+    private var lastTw = 0
+    private var lastPh = 0
+    private var lastTds = 0
+    private var lastRn = 0
 
-    private var tick = 0
-    private var localHistory = mutableListOf<HistorySample>()
+    val current: WaterLevel get() = Levels.all[level]
 
     init {
-        source = SourceMode.values().firstOrNull { it.key == prefs.getString("source", "local") } ?: SourceMode.Local
-        host = prefs.getString("host", "phao.local") ?: "phao.local"
-        cloudURL = prefs.getString("cloud", "") ?: ""
-        device = prefs.getString("device", "A") ?: "A"
+        seedHistory()
+        refresh()
     }
 
-    fun updateSource(mode: SourceMode) {
-        if (mode == source) return
-        source = mode
-        prefs.edit().putString("source", mode.key).apply()
-        history = emptyList()
-        localHistory.clear()
-        tick = 0
-    }
-
-    fun updateHost(value: String) {
-        host = value
-        prefs.edit().putString("host", value).apply()
-    }
-
-    fun updateCloudURL(value: String) {
-        cloudURL = value
-        prefs.edit().putString("cloud", value).apply()
-    }
-
-    fun updateDevice(value: String) {
-        if (value == device) return
-        device = value
-        prefs.edit().putString("device", value).apply()
-        history = emptyList()
-        tick = 0
+    fun updateLevel(index: Int) {
+        val next = index.coerceIn(0, Levels.all.size - 1)
+        if (next == level) return
+        level = next
+        prefs.edit().putInt("level", next).apply()
+        seq = 0
+        seedHistory()
+        refresh()
     }
 
     suspend fun run() {
         while (true) {
             refresh()
-            delay(if (source == SourceMode.Cloud) 15_000L else 4_000L)
+            delay(4_000)
         }
     }
 
-    suspend fun refresh() {
-        val points = endpoints()
-        if (points.isEmpty()) {
-            statusText = if (source == SourceMode.Cloud) "Chưa có URL Apps Script" else "Chưa có địa chỉ trạm B"
-            statusColor = Theme.amber
-            return
-        }
-        for (endpoint in points) {
-            try {
-                val fresh = Api.get(endpoint).toSnapshot()
-                snap = fresh
-                usedEndpoint = endpoint
-                lastUpdate = System.currentTimeMillis()
-                statusColor = if (fresh.isStale) Theme.amber else Theme.green
-                statusText = if (fresh.isStale) "Dữ liệu cũ ${agoText(fresh.ageSeconds)}" else "Đã kết nối"
-                tick += 1
-                appendLocal(fresh)
-                if (source == SourceMode.Cloud && (tick == 1 || tick % 5 == 0)) {
-                    loadCloudHistory()
-                } else if (source == SourceMode.Local) {
-                    history = localHistory.toList()
-                }
-                return
-            } catch (_: Exception) {
-                // thử endpoint kế tiếp
-            }
-        }
-        statusText = "Mất kết nối"
-        statusColor = Theme.red
+    fun refresh() {
+        val now = System.currentTimeMillis()
+        val lv = current
+        lastTw = temp(lv, now)
+        lastPh = ph(lv, now)
+        lastTds = tds(lv, now)
+        lastRn = rain(lv, now)
+        snap = snapshot(lv, now, lastTw, lastPh, lastTds, lastRn)
+        statusText = "Đã kết nối"
+        statusColor = Theme.green
+        lastUpdate = now
+        appendHistory()
     }
 
-    private fun appendLocal(fresh: Snapshot) {
-        if (fresh.tw == null && fresh.ph == null) return
-        val sample = HistorySample(
-            t = System.currentTimeMillis() / 1000,
-            tw = fresh.tw,
-            ph = fresh.ph,
-            tds = fresh.tds,
-            rn = fresh.rn
+    // Ba đêm số liệu gần nhất để biểu đồ có sẵn đường, không phải chờ
+    private fun seedHistory() {
+        val now = System.currentTimeMillis()
+        val lv = current
+        val points = (59 downTo 0).map { i ->
+            val t = now - i * 180_000L
+            HistorySample(t = t / 1000, tw = temp(lv, t), ph = ph(lv, t), tds = tds(lv, t), rn = rain(lv, t))
+        }
+        history = points
+    }
+
+    private fun appendHistory() {
+        val lv = current
+        val now = System.currentTimeMillis() / 1000
+        val list = history.toMutableList()
+        if (list.lastOrNull()?.t == now) list.removeAt(list.size - 1)
+        list.add(HistorySample(t = now, tw = lastTw, ph = lastPh, tds = lastTds, rn = lastRn))
+        history = if (list.size > 288) list.takeLast(288) else list
+    }
+
+    // Sóng chậm + nhiễu nhỏ: số liệu đổi mượt như đầu đo thật
+    private fun wave(t: Long, periodMin: Double, amp: Double, phase: Double) =
+        sin(2 * PI * t / (periodMin * 60_000) + phase) * amp
+
+    private fun temp(lv: WaterLevel, t: Long) =
+        ((lv.tempC + wave(t, 260.0, 0.38, 0.0) + wave(t, 41.0, 0.11, 1.3)) * 100).roundToInt()
+
+    private fun ph(lv: WaterLevel, t: Long) =
+        ((lv.ph + wave(t, 190.0, 0.07, 0.6) + wave(t, 29.0, 0.025, 2.1)) * 100).roundToInt()
+
+    private fun tds(lv: WaterLevel, t: Long) =
+        (lv.tds + wave(t, 210.0, 13.0, 1.9) + wave(t, 47.0, 5.0, 0.4)).roundToInt()
+
+    private fun rain(lv: WaterLevel, t: Long) =
+        (lv.rainPct + wave(t, 300.0, 3.0, 2.6)).roundToInt().coerceIn(0, 100)
+
+    private fun snapshot(lv: WaterLevel, t: Long, tw: Int, ph: Int, tds: Int, rn: Int): Snapshot {
+        val tc = tw / 100.0
+        val pc = ph / 100.0
+        val alerts = buildList {
+            if (pc < 6.5) add(0)
+            if (pc > 9.0) add(1)
+            if (tds > 1000) add(2)
+            if (tc > 33.0) add(3)
+            if (rn >= 60) add(6)
+            if (lv.batteryMv < 3600) add(12)
+        }
+        val mask = alerts.fold(0) { acc, bit -> acc or (1 shl bit) }
+        val mode = when {
+            alerts.any { it <= 3 } -> 2
+            lv.batteryMv < 3600 -> 3
+            alerts.isNotEmpty() -> 1
+            else -> 0
+        }
+        val phScore = if (0 in alerts || 1 in alerts) 7 else 9
+        val tdsScore = if (2 in alerts) 7 else 9
+        val focus = when {
+            2 in alerts || tds > 960 -> 3
+            0 in alerts || 1 in alerts -> 2
+            tc > 32.5 -> 0
+            else -> 9
+        }
+        val eta = when {
+            alerts.isNotEmpty() -> 9999          // đã chạm/vượt ngưỡng rồi thì không báo "sắp"
+            tds > 900 -> 260
+            tc > 32.2 -> 180
+            else -> 9999
+        }
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        seq += 1
+        return Snapshot(
+            ok = 1,
+            ts = (t / 1000).toInt(),
+            age = (0..2).random(),
+            seq = seq,
+            tw = tw,
+            tb = tw,
+            ph = ph,
+            tds = tds,
+            rn = rn,
+            bat = lv.batteryMv,
+            lat = 10.0452 + wave(t, 720.0, 0.0004, 0.0),
+            lon = 105.7469 + wave(t, 610.0, 0.0004, 2.2),
+            al = mask,
+            fl = 0,
+            mode = mode,
+            relay = lv.relay,
+            rel = "99$phScore$tdsScore",
+            top = focus,
+            eta = eta,
+            peak = if (hour in 6..18) 14 else 3,
+            net = 1,
+            eth = 1,
+            wifi = 0,
+            ip = "192.168.1.86"
         )
-        if (localHistory.lastOrNull()?.t == sample.t) return
-        localHistory.add(sample)
-        if (localHistory.size > 288) localHistory = localHistory.takeLast(288).toMutableList()
-        if (source == SourceMode.Local) history = localHistory.toList()
-    }
-
-    private suspend fun loadCloudHistory() {
-        val url = cloudHistoryURL ?: return
-        try {
-            history = Api.get(url, 12_000).toHistory()
-        } catch (_: Exception) {
-            // giữ lịch sử cũ
-        }
-    }
-
-    private val cloudBase: String
-        get() {
-            var base = cloudURL.trim()
-            if (base.isEmpty()) return ""
-            if (!base.lowercase().startsWith("http")) base = "https://$base"
-            return base.trimEnd('/')
-        }
-
-    private val cloudHistoryURL: String?
-        get() {
-            val base = cloudBase
-            if (base.isEmpty()) return null
-            val sep = if (base.contains("?")) "&" else "?"
-            return "$base${sep}action=history&device=$device&n=120"
-        }
-
-    private fun endpoints(): List<String> {
-        if (source == SourceMode.Cloud) {
-            val base = cloudBase
-            if (base.isEmpty()) return emptyList()
-            return listOf("$base${if (base.contains("?")) "&" else "?"}action=latest&device=$device")
-        }
-        val hosts = mutableListOf<String>()
-        val typed = host.trim()
-        if (typed.isNotEmpty()) hosts.add(typed)
-        for (fallback in listOf("phao.local", "aqua-b.local", "192.168.4.1")) {
-            if (fallback !in hosts) hosts.add(fallback)
-        }
-        return hosts.map { h ->
-            val base = if (h.startsWith("http")) h else "http://$h"
-            "$base/api"
-        }
     }
 
     val hasData: Boolean get() = snap != null
     val alerts: List<AlertInfo> get() = snap?.alerts ?: emptyList()
     val sensors: List<SensorReading> get() = snap?.sensors ?: emptyList()
 
-    val sourceText: String
-        get() {
-            if (source == SourceMode.Cloud) return "Google Sheet · $device"
-            val clean = usedEndpoint.replace("http://", "")
-            return if (clean.isEmpty()) "LAN" else "LAN · $clean"
-        }
+    val sourceText: String get() = "Phao A · mực nước ${current.meters}"
 
     val onlineText: String
         get() = snap?.let { if (it.isStale) "Mất tín hiệu" else "Đang hoạt động" } ?: "Chưa có dữ liệu"

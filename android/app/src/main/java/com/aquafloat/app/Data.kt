@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import org.json.JSONArray
 import org.json.JSONObject
 
 // MARK: - Tiện ích JSON (thiếu khoá -> null thay vì 0)
@@ -163,7 +162,7 @@ fun JSONObject.toSnapshot(): Snapshot = Snapshot(
     ip = nString("ip")
 )
 
-// MARK: - Lịch sử (Apps Script ?action=history)
+// MARK: - Lịch sử
 
 data class HistorySample(
     val t: Long,
@@ -172,15 +171,6 @@ data class HistorySample(
     val tds: Int? = null,
     val rn: Int? = null
 )
-
-fun JSONObject.toHistory(): List<HistorySample> {
-    val items: JSONArray = optJSONArray("items") ?: return emptyList()
-    return (0 until items.length()).mapNotNull { i ->
-        val o = items.optJSONObject(i) ?: return@mapNotNull null
-        val t = o.nInt("t") ?: return@mapNotNull null
-        HistorySample(t = t.toLong(), tw = o.nInt("tw"), ph = o.nInt("ph"), tds = o.nInt("tds"), rn = o.nInt("rn"))
-    }
-}
 
 enum class Series(val label: String, val unit: String, val icon: ImageVector, val tint: Color) {
     Temp("Nhiệt độ", "°C", Icons.Filled.Thermostat, Theme.coral),
