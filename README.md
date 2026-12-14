@@ -59,7 +59,7 @@ Phao A ──(WiFi)──► Google Sheet  ◄──(apps script JSON)── iPh
 2. Board **ESP32S3 Dev Module**:
    - USB CDC On Boot: **Enabled**
    - Flash Size: theo module (4/8 MB)
-   - **Partition Scheme: `Huge APP (3MB No OTA)`** — **bắt buộc cho B** (BLE + WiFi + WebServer + TFT vượt 1.31 MB), nên dùng cho cả A.
+   - **Partition Scheme: `Huge APP (3MB No OTA)`** — **bắt buộc cho cả A và B**: A đã 99% bộ nhớ ở partition mặc định (BLE + WiFi + GPS + LoRa), B vượt 1.31 MB (BLE + WiFi + WebServer + TFT).
 3. Library Manager:
    - A: **TinyGPSPlus**, **OneWire**, **DallasTemperature**
    - B: **Adafruit ST7735 and ST7789 Library**, **Adafruit GFX Library**, **Adafruit BusIO**

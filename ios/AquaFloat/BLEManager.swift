@@ -291,7 +291,7 @@ extension BLEManager: CBPeripheralDelegate {
             busy = false
             return
         }
-        if line.hasPrefix("NET {"), let data = line.dropFirst(4).data(using: .utf8),
+        if line.hasPrefix("NET {"), let data = String(line.dropFirst(4)).data(using: .utf8),
            let net = try? JSONDecoder().decode(WifiNet.self, from: data) {
             wifiNets = (wifiNets.filter { $0.s != net.s } + [net]).sorted { $0.r > $1.r }
             busy = false
