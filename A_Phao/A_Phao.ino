@@ -497,7 +497,7 @@ void sendCycle() {
   seq++;
   bool crit = (alerts & CRIT_MASK) != 0;
   bool cloudOk = false;
-  if (!TEST_MODE && (!lowBat || crit)) cloudOk = cloudSend(buildBody(true));      // pin yếu: chỉ đẩy mây khi có cảnh báo
+  if (!TEST_MODE && !portalOn && (!lowBat || crit)) cloudOk = cloudSend(buildBody(true));   // portal đang mở: không đổi WiFi kẻo mất AP
   lastCloudOk = cloudOk;
   String body = "P," + buildBody(cloudOk);
   char tail[8]; snprintf(tail, sizeof tail, "*%02X\n", crc8x(body));
