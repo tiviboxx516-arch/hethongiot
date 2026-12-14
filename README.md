@@ -65,7 +65,7 @@ Phao A ──(WiFi)──► Google Sheet  ◄──(apps script JSON)── iPh
    - B: **Adafruit ST7735 and ST7789 Library**, **Adafruit GFX Library**, **Adafruit BusIO**
    - BLE, WiFi, WebServer… có sẵn trong core esp32.
 4. Mở `A_Phao/A_Phao.ino` và `B_Nhan/B_Nhan.ino` → Upload.
-5. A đặt `TEST_MODE 0` (chạy thật: ngủ tiết kiệm pin, gửi theo chu kỳ). Muốn test nhanh thì đổi thành `1` (gửi LoRa mỗi 6 giây, không ngủ/WiFi).
+5. A đặt `TEST_MODE 0` (chạy thật: ngủ tiết kiệm pin, gửi theo chu kỳ: đo 2 phút/lần, LoRa 5 phút/lần). Muốn test nhanh thì đổi thành `1` (gửi LoRa mỗi 6 giây, không ngủ/WiFi).
 
 E32 hai đầu phải cùng kênh, cùng tốc độ không khí, UART 9600 8N1, chế độ trong suốt (M0 = M1 = GND).
 
@@ -73,7 +73,7 @@ E32 hai đầu phải cùng kênh, cùng tốc độ không khí, UART 9600 8N1,
 
 ## 4. Cấu hình bằng app (Bluetooth)
 
-- Bật nguồn A → trong **10 phút** phát BLE tên **`AQUA-A`**.
+- Bật nguồn A → khoảng **5 giây** sau phát BLE tên **`AQUA-A`** (10 phút), LoRa gửi khung đầu ngay.
 - B cắm điện → phát BLE thường trực tên **`AQUA-B`**.
 - App → tab **Thiết bị** → quét → kết nối → nhập:
   - WiFi: bấm **Quét WiFi** → thiết bị quét tại chỗ → chọn mạng trong danh sách (không phải gõ tay tên WiFi)
@@ -186,6 +186,7 @@ Bit cảnh báo: 0 pH thấp, 1 pH cao, 2 TDS cao, 3 nhiệt cao, 6 mưa, 7–9 
 
 | Hiện tượng | Kiểm tra |
 |---|---|
+| Nạp A xong không thấy BLE, B không nhận LoRa | Bản fw ≤ 1.2 tự mở portal cấu hình **chặn 3 phút** ở lần khởi động (khi chưa lưu WiFi) nên A "im lặng". Fw **1.3**: portal chạy nền, BLE có sau ~5 giây, LoRa gửi ngay. Hoặc để `TEST_MODE 1` khi test nhanh |
 | Không thấy `AQUA-A` | A chỉ phát BLE 10 phút sau khi cấp nguồn → reset A; bật Bluetooth + quyền trong iOS |
 | App không lưu cấu hình | Bấm **Lưu & khởi động lại**, chờ A/B khởi động lại rồi kết nối lại |
 | pH ra 0.60 hoặc số vô lý | Hiệu chuẩn lại pH 7 → pH 4; kiểm tra `PH_HAS_DIVIDER` và điện áp trong app |

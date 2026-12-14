@@ -211,6 +211,7 @@ int localHour() {
 }
 
 // --------------------------- CẤU HÌNH / PORTAL ------------------------------
+bool portalOn = false; uint32_t portalStart = 0;
 void loadCfg() {
   pf.begin("phao", false);
   cfgSsid = pf.getString("ssid", ""); cfgPass = pf.getString("pass", "");
@@ -219,9 +220,9 @@ void loadCfg() {
   calV7 = pf.getFloat("pv7", PH_V7_DEFAULT); calV4 = pf.getFloat("pv4", PH_V4_DEFAULT);   // volt (khoá mới, không lẫn bản cũ)
   relayActLow = pf.getBool("rlow", RELAY_ACTIVE_LOW_DEFAULT);
 }
-void runPortal() {
+void startPortal() {
   WiFi.mode(WIFI_STA);
-  int n = WiFi.scanNetworks();
+  int n = WiFi.scanNetworks();                              // gợi ý tên mạng trong datalist
   String opts;
   for (int i = 0; i < n && i < 15; i++) opts += "<option value=\"" + WiFi.SSID(i) + "\">";
   WiFi.mode(WIFI_AP);
@@ -245,9 +246,17 @@ void runPortal() {
   });
   web.onNotFound([]() { web.sendHeader("Location", "http://192.168.4.1/"); web.send(302, "text/plain", ""); });
   web.begin();
-  uint32_t t0 = millis();
-  while (millis() - t0 < 180000UL) { dns.processNextRequest(); web.handleClient(); delay(2); }
-  web.stop(); dns.stop(); WiFi.mode(WIFI_OFF);
+  portalOn = true; portalStart = millis();
+  Serial.println("[PORTAL] AP PhaoA-Setup / http://192.168.4.1 (3 phut, BLE + LoRa van chay)");
+}
+// Portal chạy nền trong loop(): KHÔNG chặn BLE/LoRa như bản cũ (portal 3 phút làm A "im lặng" ngay sau khi nạp).
+void portalTick() {
+  if (!portalOn) return;
+  dns.processNextRequest(); web.handleClient();
+  if (millis() - portalStart > 180000UL) {
+    web.stop(); dns.stop(); WiFi.mode(WIFI_OFF); portalOn = false;
+    Serial.println("[PORTAL] het 3 phut, tat AP");
+  }
 }
 
 // ------------------------------ DS18B20 (chống lỗi) -------------------------
@@ -525,7 +534,7 @@ void bleSend(const String& s) {
 String bleJson() {
   float p = (isnan(ch[CH_PH].ema) || (ch[CH_PH].fl & FL_RANGE)) ? -1 : ch[CH_PH].ema;
   float pv = isfinite(phVoltage) ? phVoltage : -1;
-  String j = "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.2\",\"ssid\":\"" + bSsid +
+  String j = "{\"dev\":\"" BLE_DEV_NAME "\",\"fw\":\"1.3\",\"ssid\":\"" + bSsid +
              "\",\"sheet\":\"" + bSheet + "\",\"script\":\"" + bScript +
              "\",\"rlow\":" + (bRelayLow ? "1" : "0") +
              ",\"cal7\":" + String(bCal7, 3) + ",\"cal4\":" + String(bCal4, 3) +
@@ -628,12 +637,14 @@ void bleScanWifi() {
   }
   bleSend("NET END\n");
   WiFi.scanDelete();
-  WiFi.mode(WIFI_OFF);                                 // trả lại chế độ tiết kiệm pin
+  if (portalOn) { WiFi.mode(WIFI_AP); WiFi.softAP("PhaoA-Setup"); }   // đang mở portal thì trả lại AP
+  else WiFi.mode(WIFI_OFF);                                           // trả lại chế độ tiết kiệm pin
 }
 
 // ------------------------------ SETUP / LOOP -------------------------------
 void setup() {
   Serial.begin(115200);
+  Serial.println("\n[BOOT] Phao A fw 1.3 - BLE " BLE_DEV_NAME " 10 phut, LoRa TX theo chu ky");
   loadCfg();
   digitalWrite(PIN_RELAY, relayActLow ? HIGH : LOW);   // ghi mức TẮT trước khi đặt OUTPUT để rơ le không giật
   pinMode(PIN_RELAY, OUTPUT); setRelay(false);          // luôn TẮT khi mở nguồn
@@ -651,12 +662,13 @@ void setup() {
   delay(2500);
   if ((!TEST_MODE && cfgSsid.length() == 0) || pf.getBool("portal", false) || digitalRead(PIN_BOOT) == LOW) {
     pf.putBool("portal", false);
-    runPortal();
+    startPortal();                  // chạy nền trong loop(), không chặn LoRa/BLE
   }
-  startBle();
+  startBle();                       // BLE bật sau portal vài giây (trước đây portal chặn 3 phút -> A "im lặng")
   measure(); lastMeas = millis(); lastTx = 0;
 }
 void loop() {
+  portalTick();
   uint32_t now = millis();
   if (bleOn && millis() - bleStartMs > BLE_WINDOW_MS) stopBle();
   if (scanReq && bleOn) { scanReq = false; bleScanWifi(); }
@@ -672,5 +684,5 @@ void loop() {
   now = millis();
   uint32_t ea = now - lastMeas, eb = now - lastTx;
   uint32_t a = ea >= measMs ? 0 : measMs - ea, b = eb >= txMs ? 0 : txMs - eb;
-  if (bleOn) delay(20); else idleSleep(min(a, b));
+  if (bleOn) delay(20); else if (portalOn) delay(10); else idleSleep(min(a, b));
 }
